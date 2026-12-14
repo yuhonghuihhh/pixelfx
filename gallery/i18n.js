@@ -3,6 +3,7 @@
 export const UI = {
   en: {
     sub: "pixel art effects, every one a small piece of code.",
+    game: "pixel blaster",
     github: "github",
     skill: "claude code skill",
     patch: "patch.gg",
@@ -49,6 +50,7 @@ export const UI = {
   },
   zh: {
     sub: "个像素特效，每一个都是一小段代码。",
+    game: "像素爆破手",
     github: "GitHub",
     skill: "Claude 技能",
     patch: "patch.gg",
@@ -134,6 +136,7 @@ export const FX = {
   "moves/sword-combo": { name: "剑术连招", desc: "一连串斩击收在最后一记重劈。" },
   "fire/brazier": { name: "火盆", desc: "铜盆里持续跳动的火焰。" },
   "fire/campfire": { name: "篝火", desc: "木柴上跳跃的营火与火星。" },
+  "fire/ground-fire": { name: "地面灼烧", desc: "贴地燃烧的火焰残火：余烬、短火舌与火星，无木柴。" },
   "fire/candle": { name: "蜡烛", desc: "微微摇曳的烛火。" },
   "fire/fire-breath": { name: "火焰吐息", desc: "向前喷出的火焰锥。" },
   "fire/fire-ring": { name: "火环", desc: "一圈向外扩散的火焰。" },

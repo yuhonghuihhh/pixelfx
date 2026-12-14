@@ -13,7 +13,8 @@ export const meta = {
   loop: false,
   fps: 30,
   bg: "ground",
-  options: { palette: VOLT, sparks: PLASMA, seed: 5 },
+  // veil: gallery darkens the backdrop before the bolt; games on a live playfield should pass false
+  options: { palette: VOLT, sparks: PLASMA, seed: 5, veil: true },
 };
 
 const W = 120, TOP = -224, RX = 28, SY = 0.22, REACH = 52, LEAD0 = 0.48, STEPS = 9, MEET = -30;
@@ -148,13 +149,16 @@ export function create(o) {
     },
     drawBack(p) {
       // the scene darkens a beat before the strike: a soft veil, deepest round the bolt's path, gone at the flash
-      const dark = 0.5 * smooth(0.46, 0.66, t) * (1 - smooth(S1 - 0.01, S1 + 0.02, t));
-      if (dark > 0.01)
-        for (let y = -228; y < 36; y++)
-          for (let x = -W; x < W; x++) {
-            const d = Math.hypot(x / W, (y + 96) / 132), a = dark * (1 - smooth(0.55, 1, d));
-            if (a > 0.01) p.blend(x + 0.5, y + 0.5, NIGHT, a);
-          }
+      // (skip on a live playfield — opaque blit of the veil reads as a solid black disc)
+      if (o.veil !== false) {
+        const dark = 0.5 * smooth(0.46, 0.66, t) * (1 - smooth(S1 - 0.01, S1 + 0.02, t));
+        if (dark > 0.01)
+          for (let y = -228; y < 36; y++)
+            for (let x = -W; x < W; x++) {
+              const d = Math.hypot(x / W, (y + 96) / 132), a = dark * (1 - smooth(0.55, 1, d));
+              if (a > 0.01) p.blend(x + 0.5, y + 0.5, NIGHT, a);
+            }
+      }
       sigil(p, t, C, charge(), false);
       // the cracks: arcs race out along them white, they glow with heat, cool to soot and fade
       if (struck >= 0) {

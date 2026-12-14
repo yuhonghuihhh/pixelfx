@@ -60,6 +60,14 @@ h1 { margin: 0; font: 400 54px/66px var(--display); letter-spacing: 0; }
 .links { display: flex; gap: 20px; align-items: center; font: 500 13px/1 var(--mono); letter-spacing: 0.04em; }
 .links a { text-decoration: none; color: var(--quiet); padding: 6px 0; border-bottom: 1px solid var(--line); }
 .links a:hover { color: var(--ink); border-color: var(--ink); }
+.links a.game-link {
+  color: var(--ink);
+  border-bottom-color: var(--patch);
+}
+.links a.game-link:hover {
+  color: var(--patch);
+  border-bottom-color: var(--patch);
+}
 .lang {
   border: 1px solid var(--line);
   background: none;

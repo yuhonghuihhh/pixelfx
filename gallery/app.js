@@ -372,6 +372,7 @@ function applyLang() {
   const t = ui();
   document.documentElement.lang = lang === "zh" ? "zh-CN" : "en";
   $("#sub-text").textContent = t.sub;
+  $("#link-game").textContent = t.game;
   $("#link-github").textContent = t.github;
   $("#link-skill").textContent = t.skill;
   $("#link-patch").textContent = t.patch;

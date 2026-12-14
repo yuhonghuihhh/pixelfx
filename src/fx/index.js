@@ -21,6 +21,7 @@ import * as fire_fire_tornado from "./fire/fire-tornado.js";
 import * as fire_fireball from "./fire/fireball.js";
 import * as fire_flame_pillar from "./fire/flame-pillar.js";
 import * as fire_flamethrower from "./fire/flamethrower.js";
+import * as fire_ground_fire from "./fire/ground-fire.js";
 import * as fire_meteor from "./fire/meteor.js";
 import * as fire_spirit_flame from "./fire/spirit-flame.js";
 import * as fire_torch from "./fire/torch.js";
@@ -269,6 +270,7 @@ export const effects = {
   "fire/fireball": fire_fireball,
   "fire/flame-pillar": fire_flame_pillar,
   "fire/flamethrower": fire_flamethrower,
+  "fire/ground-fire": fire_ground_fire,
   "fire/meteor": fire_meteor,
   "fire/spirit-flame": fire_spirit_flame,
   "fire/torch": fire_torch,

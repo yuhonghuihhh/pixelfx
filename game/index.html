@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<title>像素爆破手</title>
+<meta name="description" content="俯视割草 · 自由移动 · 升级三选一 · 局外养成">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div id="app">
+    <header class="hud" id="hud" hidden>
+      <div class="hud-row">
+        <div class="stat"><span class="lbl">分数</span><b id="score">0</b></div>
+        <div class="stat"><span class="lbl">等级</span><b id="level">1</b></div>
+        <div class="stat"><span class="lbl">波次</span><b id="wave">1</b></div>
+      </div>
+      <div class="bars">
+        <div class="bar hp" title="生命"><i id="hp"></i></div>
+        <div class="bar xp" title="经验"><i id="xp"></i></div>
+      </div>
+      <div class="subhud">
+        <span>生命 <b id="hp-text">100/100</b></span>
+        <span>普攻 <b id="ammo-text">—</b></span>
+        <span>金币 <b id="coins">0</b></span>
+        <span id="time">0s</span>
+        <button type="button" class="pause-btn" id="pause-btn" aria-label="暂停">暂停</button>
+      </div>
+      <p class="hint">按住拖动或 WASD 移动 · 自动朝最近怪开火 · Esc 暂停</p>
+    </header>
+
+    <div class="stage-wrap" id="stage">
+      <canvas id="game" width="800" height="450" aria-label="游戏画面"></canvas>
+      <div class="flash" id="flash" hidden></div>
+      <div class="banner" id="banner" hidden></div>
+      <div class="skill-dock" id="skill-dock" hidden aria-label="已选技能"></div>
+      <button type="button" class="pause-fab" id="pause-fab" hidden aria-label="暂停">Ⅱ</button>
+      <div class="stick" id="stick" hidden>
+        <div class="stick-base"><div class="stick-knob" id="knob"></div></div>
+      </div>
+
+      <section class="panel" id="pause" hidden>
+        <h2>已暂停</h2>
+        <p class="tag">休息一下，再继续割草</p>
+        <button type="button" class="btn" id="resume">继续游戏</button>
+        <button type="button" class="btn ghost" id="pause-quit">回标题</button>
+      </section>
+
+      <section class="panel cards" id="levelup" hidden>
+        <h2 id="levelup-title">升级！选一张</h2>
+        <p class="tag" id="levelup-sub">Lv.2</p>
+        <div class="card-row" id="card-row"></div>
+      </section>
+
+      <section class="panel" id="title">
+        <h1>像素爆破手</h1>
+        <p class="tag">俯视割草 · 开局选元素 · 专精进化</p>
+        <ul class="tips">
+          <li>开局只选一个元素；火焰吐息 / 水枪 / 电弧，火系可进化龙卷、火柱、陨石</li>
+          <li>怪潮很密；每 10 波出现超级 Boss</li>
+          <li>局外金币永久养成火力、生命、射速、磁吸</li>
+        </ul>
+        <p class="best-line">金币 <b id="meta-coins">0</b> · 最高分 <b id="title-best">0</b></p>
+        <div class="shop" id="shop"></div>
+        <div class="title-actions">
+          <button type="button" class="btn" id="start">开始割草</button>
+          <button type="button" class="btn ghost" id="open-fxlab">特效预览</button>
+        </div>
+        <a class="back" href="/gallery/">← 特效画廊</a>
+      </section>
+
+      <section class="panel fxlab" id="fxlab" hidden>
+        <h2>特效预览</h2>
+        <p class="tag">点左侧技能，看打在小怪身上的效果 · 逐个核对</p>
+        <div class="fxlab-body">
+          <div class="fxlab-list" id="fxlab-list" role="listbox" aria-label="技能特效"></div>
+          <div class="fxlab-stage">
+            <canvas id="fxlab-canvas" width="320" height="180" aria-label="特效预览画面"></canvas>
+            <p class="fxlab-name" id="fxlab-name">火球</p>
+          </div>
+        </div>
+        <div class="fxlab-actions">
+          <button type="button" class="btn" id="fxlab-replay">重播</button>
+          <button type="button" class="btn ghost" id="fxlab-back">回标题</button>
+        </div>
+      </section>
+
+      <section class="panel" id="over" hidden>
+        <h1 id="over-title">你倒下了</h1>
+        <p class="result">分数 <b id="final-score">0</b></p>
+        <p class="result quiet" id="over-sub">等级 1 · 波次 1</p>
+        <p class="result">本局金币 <b id="earned">0</b></p>
+        <p class="result record" id="new-record" hidden>新纪录！</p>
+        <button type="button" class="btn" id="again">再来一局</button>
+        <button type="button" class="btn ghost" id="to-shop">局外养成</button>
+      </section>
+    </div>
+  </div>
+  <script type="module" src="app.js"></script>
+</body>
+</html>
