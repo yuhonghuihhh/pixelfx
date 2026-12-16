@@ -56,7 +56,9 @@ export function bend(b, fn) {
 
 // ---- inking. Pixels are gathered in a grid at a level (higher wins), then drawn once each, so a fork's
 // halo never covers the trunk's body and overlapping passes cost nothing extra.
-const N = 1024, HALF = 512, GRID = new Uint8Array(N * N), HIT = [];
+// Must cover game screen coords (0..800) and gallery local negatives — old 1024/±512 dropped
+// everything past x≈512, leaving only soft glow on the right half of the playfield.
+const N = 2048, HALF = 1024, GRID = new Uint8Array(N * N), HIT = [];
 function mark(x, y, lvl) {
   const X = Math.floor(x) + HALF, Y = Math.floor(y) + HALF;
   if (X < 0 || Y < 0 || X >= N || Y >= N) return;

@@ -12,10 +12,6 @@ import * as groundFire from "../src/fx/fire/ground-fire.js";
 import * as flamePillar from "../src/fx/fire/flame-pillar.js";
 import * as meteor from "../src/fx/fire/meteor.js";
 import * as fireBreath from "../src/fx/fire/fire-breath.js";
-import * as waterJet from "../src/fx/water/water-jet.js";
-import * as waterSplash from "../src/fx/water/splash.js";
-import * as whirlpool from "../src/fx/water/whirlpool.js";
-import * as waveCrash from "../src/fx/water/wave-crash.js";
 import * as smallBoom from "../src/fx/explosions/small-explosion.js";
 import * as lightningStrike from "../src/fx/lightning/lightning-strike.js";
 import * as zapHit from "../src/fx/lightning/zap-hit.js";
@@ -25,6 +21,10 @@ import * as teslaCoil from "../src/fx/lightning/tesla-coil.js";
 import * as ballLightning from "../src/fx/lightning/ball-lightning.js";
 import * as thunderclap from "../src/fx/lightning/thunderclap.js";
 import * as arcaneBeam from "../src/fx/arcane/arcane-beam.js";
+import * as arcaneOrb from "../src/fx/arcane/arcane-orb.js";
+import * as arcaneMissiles from "../src/fx/arcane/arcane-missiles.js";
+import * as starFall from "../src/fx/arcane/star-fall.js";
+import * as manaBurst from "../src/fx/arcane/mana-burst.js";
 import * as hitSpark from "../src/fx/impacts/hit-spark.js";
 import * as collectBurst from "../src/fx/pickups/collect-burst.js";
 import * as bulletTracer from "../src/fx/projectiles/bullet-tracer.js";
@@ -33,7 +33,6 @@ import * as bulletTracer from "../src/fx/projectiles/bullet-tracer.js";
 const POSE_IDLE = { ...READY, crouch: 2, lean: 0, fx: -2, fy: -16, bx: 5, by: -16, ffx: -2, fbx: 3 };
 const POSE_AIM = { ...READY, weapon: "pistol", crouch: 3, lean: 2, fx: 18, fy: -28, sa: 0, bx: 12, by: -25, ffx: 11, fbx: -9 };
 const POSE_RECOIL = { ...POSE_AIM, lean: 0, fx: 16, fy: -33, sa: -0.45, by: -28 };
-const POSE_CAST = { ...READY, crouch: 5, lean: 3, fx: 14, fy: -30, bx: -4, by: -28, ffx: 10, fbx: -8 };
 const POSE_CALL_UP = { ...READY, crouch: 1, lean: -2, fx: 2, fy: -44, bx: 8, by: -19, ffx: 7, fbx: -5 };
 const POSE_CALL_DOWN = { ...READY, crouch: 5, lean: 5, fx: 18, fy: -27, bx: -7, by: -24, ffx: 12, fbx: -10, toeB: true };
 // 奥术光束施法姿势（双手前伸）
@@ -62,10 +61,9 @@ const WALK_PERIOD = 0.4;
 
 const TRACK_SHOT = [[0, POSE_AIM], [0.001, POSE_RECOIL, "snap"], [0.1, POSE_AIM], [0.18, POSE_AIM]];
 const TRACK_FIRE = [[0, POSE_CALL_UP], [0.18, { ...POSE_CALL_UP, crouch: -1 }], [0.22, POSE_CALL_DOWN, "snap"], [0.5, POSE_CALL_DOWN], [0.7, POSE_IDLE]];
-const TRACK_ICE = [[0, POSE_CAST], [0.28, POSE_CAST], [0.5, POSE_IDLE]];
 const TRACK_VOLT = [[0, POSE_CALL_UP], [0.22, { ...POSE_CALL_UP, crouch: -1 }], [0.26, POSE_CALL_DOWN, "snap"], [0.55, POSE_CALL_DOWN], [0.75, POSE_IDLE]];
 const TRACK_BOOM = [[0, POSE_BOOM, "snap"], [0.24, POSE_BOOM], [0.45, POSE_IDLE]];
-const TRACKS = { shot: TRACK_SHOT, fire: TRACK_FIRE, ice: TRACK_ICE, volt: TRACK_VOLT, boom: TRACK_BOOM };
+const TRACKS = { shot: TRACK_SHOT, fire: TRACK_FIRE, volt: TRACK_VOLT, boom: TRACK_BOOM };
 
 /** Active attack clip on the hero (or lab dummy). */
 function makeAnim() {
@@ -161,9 +159,12 @@ function poseOf(anim, { idleT = 0, moving = false, walkT = 0, aimAng = -Math.PI 
   // 选了元素后：全程空手吐息姿态，绝不拔枪
   if (state.element) {
     const roaring = !!basicBeam;
+    const idlePose = state.element === "arcane"
+      ? { ...POSE_BOOM, crouch: 4 + Math.sin(idleT * 3.2) * 0.4 }
+      : { ...POSE_BREATH, crouch: 4.5 + Math.sin(idleT * 3.2) * 0.55 };
     const base = moving
       ? { ...walkPoseAt(walkT), weapon: null, offWeapon: null }
-      : { ...POSE_BREATH, crouch: 4.5 + Math.sin(idleT * 3.2) * 0.55 };
+      : idlePose;
     return aimBreath(base, aimAng, roaring);
   }
   const recoil = !!(anim.track && anim.kind === "shot" && anim.t < 0.07);
@@ -222,8 +223,19 @@ import * as flyingSkull from "../src/fx/critters/flying-skull.js";
 
 const VW = 800, VH = 450; // larger FOV: more world visible (not CSS upscale)
 const MAP = 1600;         // world size (room for the wider camera)
-const MAX_FX = 18;
+const MAX_FX = 12;
+const MAX_BURNS = 10;
+const MAX_TORNADOS = 5;
+const MAX_CLOUDS = 4;
+const MAX_COILS = 3;
+const MAX_BALLS = 5;
+const GAME_SIM_HZ = 48; // fewer particle substeps when many skill FX are live
 const SAVE_KEY = "pixelfx-blaster-meta-v3";
+
+/** Game FX instances: lower sim rate than gallery defaults. */
+function gameFx(mod, o = {}) {
+  return createFx(mod, { simHz: GAME_SIM_HZ, ...o });
+}
 
 const $ = (s, r = document) => r.querySelector(s);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -250,7 +262,7 @@ const MOB_SCALE = 0.32;
 // offscreen buffer to shrink gallery FX down to hero scale
 const FX_SCRATCH = createFrame(480, 480);
 const FX_OX = 200, FX_OY = 280;
-// directional beams (water gun / breath) need a centered origin so up/left don't clip
+// directional beams (breath) need a centered origin so up/left don't clip
 const BEAM_OX = 240, BEAM_OY = 240;
 // shrink gallery FX, but keep them readable on the playfield (0.3x was effectively invisible)
 const FX_SCALE_BULLET = 0.72;
@@ -258,17 +270,22 @@ const FX_SCALE_TORNADO = 0.78;
 const FX_SCALE_FX = 0.82;
 const FX_SCALE_BURN = 0.78; // ground-fire scorches for tornado trail 火海
 const FX_SCALE_BREATH = 0.92;
-const FX_SCALE_WHIRL = 0.95;
 const FX_SCALE_CLOUD = 0.58;
 const FX_SCALE_COIL = 0.62;
 const FX_SCALE_BALL = 0.78;
-const MAX_BURNS = 16;
+const FX_SCALE_ORB = 0.38; // 普攻奥术球
+const ORB_LIFT = 52; // arcane-orb 本地浮空偏移，画时补上
 
 /** Elemental basic attacks (replace pistol after picking an element). */
 const BASIC_ATK = {
   fire: { mod: fireBreath, label: "火焰吐息", reach: 158, halfAng: 0.52, tick: 0.1, dmg: 7, scale: FX_SCALE_BREATH, spread: 0.36, speed: 420 },
-  water: { mod: waterJet, label: "水枪", reach: 175, halfAng: 0.22, tick: 0.09, dmg: 7, scale: 1.15, length: 148 },
   volt: { mod: null, label: "连锁闪电", reach: 155, halfAng: 0.4, tick: 0.22, dmg: 9, scale: FX_SCALE_BREATH, chain: true },
+  arcane: {
+    mod: arcaneBeam, label: "奥术光束",
+    reach: 175, halfAng: 0.2, tick: 0.1, dmg: 8,
+    // 1:1 画在场地帧上，length=到怪距离，避免缩放开短枪却打到远处
+    scale: 1, length: 220, width: 2.6, handOffset: true, directBeam: true,
+  },
 };
 
 /** Critter kits from the gallery — early waves stay cute/simple, later unlock spookier ones. */
@@ -348,7 +365,7 @@ const state = {
   score: 0,
   level: 1,
   xp: 0,
-  xpNeed: 25,
+  xpNeed: 54,
   wave: 1,
   time: 0,
   hp: 100,
@@ -366,11 +383,9 @@ const state = {
   camY: 0,
   shotCd: 0,
   fireCd: 0,
-  iceCd: 0,
   voltCd: 0,
   boomCd: 0,
   fireCdMax: 1.8,
-  iceCdMax: 6,
   voltCdMax: 4.2,
   boomCdMax: 7,
   spawnAcc: 0,
@@ -379,35 +394,38 @@ const state = {
   flashT: 0,
   bannerT: 0,
   shake: 0,
-  element: null, // "fire" | "water" | "volt" — 开局三选一，局内只进化该系
+  element: null, // "fire" | "volt" | "arcane" — 开局三选一，局内只进化该系
   skills: {
-    fire: false, ice: false, volt: false, boom: false,
-    pillar: false, meteor: false, whirl: false, wave: false,
+    fire: false, volt: false, boom: false,
+    pillar: false, meteor: false,
     cloud: false, coil: false, ball: false,
+    missile: false, star: false, burst: false,
   },
   // skill evolutions (only the chosen element's branch appears in level-up)
   skillUp: {
     fireCount: 1, fireLife: 1, fireTrail: false,
     pillarCount: 1, meteorCount: 1,
-    waterCount: 1, waterRange: 1, waterCd: 1, whirlCount: 1, whirlLife: 1, waveCount: 1,
     voltCount: 1, voltReach: 1, voltCd: 1,
     basicChain: 3, cloudCount: 1, coilCount: 1, ballCount: 1, ballLife: 1,
-    laserCount: 1, laserBoom: false,
+    laserCount: 1, laserBoom: false, orbPierce: 8,
+    missileCount: 1, starCount: 1, burstCount: 1,
   },
   pillarCd: 0,
   meteorCd: 0,
-  whirlCd: 0,
-  waveCd: 0,
   cloudCd: 0,
   coilCd: 0,
   ballCd: 0,
+  missileCd: 0,
+  starCd: 0,
+  burstCd: 0,
   pillarCdMax: 2.6,
   meteorCdMax: 3.4,
-  whirlCdMax: 3.2,
-  waveCdMax: 3.6,
   cloudCdMax: 4.2,
   coilCdMax: 5.0,
   ballCdMax: 3.5,
+  missileCdMax: 2.4,
+  starCdMax: 3.8,
+  burstCdMax: 3.2,
   // dmg is a multiplier; real hit numbers are BASE_* * dmg (survivor-scale, not 1 HP toys)
   stats: { dmg: 1, shotRate: 1, shotCount: 1, range: 1, xpMul: 1, move: 1, magnet: 40, magSize: 5, reload: 1.2, auto: false, pierce: 0, killBoom: false },
   ammo: 5,
@@ -421,7 +439,6 @@ const mobs = [];
 const bullets = [];
 const tornados = [];
 const burnPatches = []; // 龙卷灼烧轨迹
-const whirlpools = []; // 水系漩涡持续 AoE
 const stormClouds = []; // 雷云持续落雷
 const teslaCoils = []; // 特斯拉线圈驻场电击
 const ballOrbs = []; // 球状闪电追击
@@ -437,8 +454,8 @@ const BEAM_HX = 15, BEAM_HY = -24; // arcane-beam local hand offset
 let basicBeam = null; // 元素普攻吐息/电弧 { element, inst, ang, mx, my, tick }
 
 function xpToLevel(lv) {
-  // early levels come fast; mid/late still ramp
-  return Math.floor(7 + lv * 5.5 + Math.max(0, lv - 4) ** 2 * 1.15);
+  // survivor-style: early levels still reachable, but not every few seconds
+  return Math.floor(36 + lv * 18 + Math.max(0, lv - 2) ** 2 * 4.5);
 }
 
 function resetRun() {
@@ -467,27 +484,27 @@ function resetRun() {
   state.shotCd = 0;
   // 开局先攒满一轮 CD，避免刚解锁就连放
   state.fireCd = SKILL_CD.fire;
-  state.iceCd = SKILL_CD.ice;
   state.voltCd = SKILL_CD.volt;
   state.boomCd = SKILL_CD.boom;
   state.pillarCd = SKILL_CD.pillar;
   state.meteorCd = SKILL_CD.meteor;
-  state.whirlCd = SKILL_CD.whirl;
-  state.waveCd = SKILL_CD.wave;
   state.cloudCd = SKILL_CD.cloud;
   state.coilCd = SKILL_CD.coil;
   state.ballCd = SKILL_CD.ball;
+  state.missileCd = SKILL_CD.missile;
+  state.starCd = SKILL_CD.star;
+  state.burstCd = SKILL_CD.burst;
   state.fireCdMax = SKILL_CD.fire;
-  state.iceCdMax = SKILL_CD.ice;
   state.voltCdMax = SKILL_CD.volt;
   state.boomCdMax = SKILL_CD.boom;
   state.pillarCdMax = SKILL_CD.pillar;
   state.meteorCdMax = SKILL_CD.meteor;
-  state.whirlCdMax = SKILL_CD.whirl;
-  state.waveCdMax = SKILL_CD.wave;
   state.cloudCdMax = SKILL_CD.cloud;
   state.coilCdMax = SKILL_CD.coil;
   state.ballCdMax = SKILL_CD.ball;
+  state.missileCdMax = SKILL_CD.missile;
+  state.starCdMax = SKILL_CD.star;
+  state.burstCdMax = SKILL_CD.burst;
   state.spawnAcc = 0;
   state.waveAcc = 0;
   state.hitStop = 0;
@@ -496,17 +513,18 @@ function resetRun() {
   state.shake = 0;
   state.element = null;
   state.skills = {
-    fire: false, ice: false, volt: false, boom: false,
-    pillar: false, meteor: false, whirl: false, wave: false,
+    fire: false, volt: false, boom: false,
+    pillar: false, meteor: false,
     cloud: false, coil: false, ball: false,
+    missile: false, star: false, burst: false,
   };
   state.skillUp = {
     fireCount: 1, fireLife: 1, fireTrail: false,
     pillarCount: 1, meteorCount: 1,
-    waterCount: 1, waterRange: 1, waterCd: 1, whirlCount: 1, whirlLife: 1, waveCount: 1,
     voltCount: 1, voltReach: 1, voltCd: 1,
     basicChain: 3, cloudCount: 1, coilCount: 1, ballCount: 1, ballLife: 1,
-    laserCount: 1, laserBoom: false,
+    laserCount: 1, laserBoom: false, orbPierce: 8,
+    missileCount: 1, starCount: 1, burstCount: 1,
   };
   skillHits.length = 0;
   state.stats = {
@@ -530,7 +548,6 @@ function resetRun() {
   bullets.length = 0;
   tornados.length = 0;
   burnPatches.length = 0;
-  whirlpools.length = 0;
   stormClouds.length = 0;
   teslaCoils.length = 0;
   ballOrbs.length = 0;
@@ -564,7 +581,7 @@ function spawnFx(mod, x, y, o = {}, speed = 2.2) {
   if (fxList.length >= MAX_FX) fxList.shift();
   const [sx, sy] = worldToScreen(x, y);
   const { direct, follow, scale, ...opts } = o;
-  const inst = createFx(mod, { x: sx, y: sy, seed: (Math.random() * 1e6) | 0, ...opts });
+  const inst = gameFx(mod, { x: sx, y: sy, seed: (Math.random() * 1e6) | 0, ...opts });
   fxList.push({
     inst, speed,
     life: (mod.meta?.duration ?? 1) / speed + 0.05,
@@ -617,13 +634,13 @@ const SKILL_DOCK = [
   { key: "fire", cls: "fire", icon: "fire", label: "龙卷" },
   { key: "pillar", cls: "fire", icon: "pillar", label: "火柱" },
   { key: "meteor", cls: "fire", icon: "meteor", label: "陨石" },
-  { key: "ice", cls: "ice", icon: "ice", label: "水流" },
-  { key: "whirl", cls: "ice", icon: "whirl", label: "漩涡" },
-  { key: "wave", cls: "ice", icon: "wave", label: "海浪" },
   { key: "volt", cls: "volt", icon: "volt", label: "落雷" },
   { key: "cloud", cls: "volt", icon: "cloud", label: "雷云" },
   { key: "coil", cls: "volt", icon: "coil", label: "线圈" },
   { key: "ball", cls: "volt", icon: "ball", label: "球闪" },
+  { key: "missile", cls: "boom", icon: "missile", label: "飞弹" },
+  { key: "star", cls: "boom", icon: "star", label: "星落" },
+  { key: "burst", cls: "boom", icon: "burst", label: "爆发" },
 ];
 
 /** Tiny skill icon for the bottom dock (reuses card FX stills). */
@@ -708,7 +725,7 @@ function syncMetaUi() {
   }
 }
 
-/** 开局固定三选一：火 / 水 / 闪电，只能带一个元素进场。 */
+/** 开局固定三选一：火 / 闪电 / 奥术，只能带一个元素进场。 */
 function starterCardPool() {
   return [
     {
@@ -722,23 +739,21 @@ function starterCardPool() {
       },
     },
     {
-      name: "水流",
-      desc: "普攻水枪喷射；技能水流冲击。升级只强化水系。",
-      cls: "ice",
-      icon: "watergun",
-      apply: () => {
-        state.element = "water";
-        state.skills.ice = true;
-      },
-    },
-    {
       name: "闪电",
       desc: "普攻连锁闪电（开局跳 3 个）。升级解锁落雷 / 雷云 / 线圈 / 球闪。",
       cls: "volt",
       icon: "chain",
       apply: () => {
         state.element = "volt";
-        // 开局只选元素：普攻连锁闪电；落雷等技能要升级解锁
+      },
+    },
+    {
+      name: "奥术",
+      desc: "普攻奥术光束。升级解锁飞弹 / 星落 / 法力爆发。",
+      cls: "boom",
+      icon: "boom",
+      apply: () => {
+        state.element = "arcane";
       },
     },
   ];
@@ -820,78 +835,6 @@ function cardPool() {
         state.fireCd = Math.max(0, state.fireCd - 0.5);
         state.pillarCd = Math.max(0, state.pillarCd - 0.35);
         state.meteorCd = Math.max(0, state.meteorCd - 0.35);
-      },
-    });
-  } else if (el === "water") {
-    cards.push({
-      name: "水花增伤", desc: "水流冲击伤害提升。", cls: "ice", icon: "ice", repeat: true,
-      apply: () => { S.dmg += 0.18; },
-    });
-    if (U.waterCount < 4) {
-      cards.push({
-        name: "多重水花", desc: "同时对更多敌人掀起水花。", cls: "ice", icon: "ice",
-        apply: () => { U.waterCount = Math.min(4, U.waterCount + 1); },
-      });
-    }
-    if (U.waterRange < 1.8) {
-      cards.push({
-        name: "浪涌范围", desc: "水花溅射范围扩大。", cls: "ice", icon: "ice",
-        apply: () => { U.waterRange = Math.min(1.8, U.waterRange + 0.25); S.range += 0.1; },
-      });
-    }
-    if (U.waterCd > 0.55) {
-      cards.push({
-        name: "湍流", desc: "水流技能冷却大幅缩短。", cls: "ice", icon: "ice",
-        apply: () => { U.waterCd = Math.max(0.55, U.waterCd * 0.82); },
-      });
-    }
-    if (!state.skills.whirl) {
-      cards.push({
-        name: "解锁 · 漩涡", desc: "在敌人脚下张开漩涡，持续卷吸并割伤。", cls: "ice", icon: "whirl",
-        apply: () => { state.skills.whirl = true; state.whirlCd = Math.min(state.whirlCd, 1.4); },
-      });
-    } else {
-      cards.push({
-        name: "漩涡增伤", desc: "漩涡伤害提升，冷却缩短。", cls: "ice", icon: "whirl", repeat: true,
-        apply: () => { S.dmg += 0.14; state.whirlCd = Math.max(0, state.whirlCd - 0.4); },
-      });
-      if (U.whirlCount < 3) {
-        cards.push({
-          name: "多重漩涡", desc: "同时张开更多漩涡。", cls: "ice", icon: "whirl",
-          apply: () => { U.whirlCount = Math.min(3, U.whirlCount + 1); },
-        });
-      }
-      if (U.whirlLife < 2.2) {
-        cards.push({
-          name: "深渊持久", desc: "漩涡持续时间延长。", cls: "ice", icon: "whirl",
-          apply: () => { U.whirlLife = Math.min(2.2, U.whirlLife + 0.4); },
-        });
-      }
-    }
-    if (!state.skills.wave) {
-      cards.push({
-        name: "解锁 · 海浪", desc: "浪头拍岸，白沫冲击一片敌人。", cls: "ice", icon: "wave",
-        apply: () => { state.skills.wave = true; state.waveCd = Math.min(state.waveCd, 1.6); },
-      });
-    } else {
-      cards.push({
-        name: "海浪增伤", desc: "拍岸伤害提升，冷却缩短。", cls: "ice", icon: "wave", repeat: true,
-        apply: () => { S.dmg += 0.15; state.waveCd = Math.max(0, state.waveCd - 0.4); },
-      });
-      if (U.waveCount < 3) {
-        cards.push({
-          name: "连天浪", desc: "同时掀起更多浪头。", cls: "ice", icon: "wave",
-          apply: () => { U.waveCount = Math.min(3, U.waveCount + 1); },
-        });
-      }
-    }
-    cards.push({
-      name: "潮汐之力", desc: "水系伤害与溅射再加强。", cls: "ice", icon: "ice", repeat: true,
-      apply: () => {
-        S.dmg += 0.12;
-        U.waterRange = Math.min(2.1, U.waterRange + 0.08);
-        state.whirlCd = Math.max(0, state.whirlCd - 0.25);
-        state.waveCd = Math.max(0, state.waveCd - 0.25);
       },
     });
   } else if (el === "volt") {
@@ -1005,6 +948,76 @@ function cardPool() {
         state.ballCd = Math.max(0, state.ballCd - 0.25);
       },
     });
+  } else if (el === "arcane") {
+    cards.push({
+      name: "光束增伤", desc: "奥术光束伤害提升。", cls: "boom", icon: "boom", repeat: true,
+      apply: () => { S.dmg += 0.16; },
+    });
+    if (!state.skills.missile) {
+      cards.push({
+        name: "解锁 · 飞弹", desc: "放出奥术飞弹追击敌人。初始 1 发，多重需再升级。", cls: "boom", icon: "missile",
+        apply: () => {
+          state.skills.missile = true;
+          U.missileCount = 1;
+          state.missileCd = Math.min(state.missileCd, 1.2);
+        },
+      });
+    } else {
+      cards.push({
+        name: "飞弹增伤", desc: "奥术飞弹伤害提升。", cls: "boom", icon: "missile", repeat: true,
+        apply: () => { S.dmg += 0.14; state.missileCd = Math.max(0, state.missileCd - 0.35); },
+      });
+      if (U.missileCount < 5) {
+        cards.push({
+          name: "多重飞弹", desc: `再多一发飞弹（当前 ${U.missileCount} → ${U.missileCount + 1}）。`, cls: "boom", icon: "missile",
+          apply: () => { U.missileCount = Math.min(5, U.missileCount + 1); },
+        });
+      }
+    }
+    if (!state.skills.star) {
+      cards.push({
+        name: "解锁 · 星落", desc: "星光从天坠落，砸穿一片敌人。", cls: "boom", icon: "star",
+        apply: () => { state.skills.star = true; state.starCd = Math.min(state.starCd, 1.6); },
+      });
+    } else {
+      cards.push({
+        name: "星落增伤", desc: "星落伤害提升，冷却缩短。", cls: "boom", icon: "star", repeat: true,
+        apply: () => { S.dmg += 0.15; state.starCd = Math.max(0, state.starCd - 0.4); },
+      });
+      if (U.starCount < 3) {
+        cards.push({
+          name: "流星雨", desc: "同时降下更多星落。", cls: "boom", icon: "star",
+          apply: () => { U.starCount = Math.min(3, U.starCount + 1); },
+        });
+      }
+    }
+    if (!state.skills.burst) {
+      cards.push({
+        name: "解锁 · 爆发", desc: "法力向外爆散，清扫周围敌人。", cls: "boom", icon: "burst",
+        apply: () => { state.skills.burst = true; state.burstCd = Math.min(state.burstCd, 1.4); },
+      });
+    } else {
+      cards.push({
+        name: "爆发增伤", desc: "法力爆发伤害提升。", cls: "boom", icon: "burst", repeat: true,
+        apply: () => { S.dmg += 0.16; state.burstCd = Math.max(0, state.burstCd - 0.35); },
+      });
+      if (U.burstCount < 2) {
+        cards.push({
+          name: "双重爆发", desc: "连续引爆两次法力爆发。", cls: "boom", icon: "burst",
+          apply: () => { U.burstCount = 2; },
+        });
+      }
+    }
+    cards.push({
+      name: "奥术涌动", desc: "奥术伤害与射速再加强。", cls: "boom", icon: "boom", repeat: true,
+      apply: () => {
+        S.dmg += 0.1;
+        S.shotRate += 0.12;
+        state.missileCd = Math.max(0, state.missileCd - 0.2);
+        state.starCd = Math.max(0, state.starCd - 0.2);
+        state.burstCd = Math.max(0, state.burstCd - 0.2);
+      },
+    });
   }
 
   return cards;
@@ -1039,11 +1052,6 @@ function paintCardIcon(canvas, icon) {
     breath: { mod: fireBreath, o: { x: 24, y: 48, angle: 0, spread: 0.28 }, t: 0.55 },
     pillar: { mod: flamePillar, o: { x: 80, y: 86, height: 90 }, t: 0.85 },
     meteor: { mod: meteor, o: { x: 80, y: 78 }, t: 0.7 },
-    ice: { mod: waterSplash, o: { x: 80, y: 72, stone: false }, t: 0.35 },
-    whirl: { mod: whirlpool, o: { x: 80, y: 48 }, t: 0.9 },
-    wave: { mod: waveCrash, o: { x: 80, y: 78 }, t: 1.35 },
-    watergun: { mod: waterJet, o: { x: 20, y: 44, angle: 0, length: 130 }, t: 0.35 },
-    frost: { mod: waterJet, o: { x: 20, y: 44, angle: 0, length: 130 }, t: 0.35 },
     volt: { mod: lightningStrike, o: { x: 80, y: 82 }, t: 0.85 },
     chain: { mod: chainLightning, o: { x: 36, y: 78 }, t: 0.55 },
     cloud: { mod: stormCloud, o: { x: 80, y: 86 }, t: 1.2 },
@@ -1051,6 +1059,10 @@ function paintCardIcon(canvas, icon) {
     ball: { mod: ballLightning, o: { x: 80, y: 72 }, t: 1.4 },
     clap: { mod: thunderclap, o: { x: 80, y: 86 }, t: 0.35 },
     boom: { mod: arcaneBeam, o: { x: 20, y: 44, angle: 0, width: 2.4 }, t: 0.35 },
+    orb: { mod: arcaneOrb, o: { x: 80, y: 86 }, t: 0.8 },
+    missile: { mod: arcaneMissiles, o: { x: 36, y: 72 }, t: 0.55 },
+    star: { mod: starFall, o: { x: 80, y: 86 }, t: 0.9 },
+    burst: { mod: manaBurst, o: { x: 80, y: 86 }, t: 0.45 },
     // collect-burst draws around CY=-30 above origin — park origin low so the burst sits mid-card
     xp: { mod: collectBurst, o: { x: 80, y: 74 }, t: 0.28 },
   };
@@ -1060,7 +1072,7 @@ function paintCardIcon(canvas, icon) {
 
   if (specs[icon]) {
     const { mod, o, t } = specs[icon];
-    const fx = createFx(mod, { seed: 3, ...o });
+    const fx = gameFx(mod, { seed: 3, ...o });
     fx.update(t);
     fx.draw(scratch, "back");
     fx.draw(scratch, "front");
@@ -1173,13 +1185,14 @@ function openLevelUp(opts = {}) {
   if (starter) {
     showBanner("选择元素");
     $("#levelup-title").textContent = "选择元素";
-    $("#levelup-sub").textContent = "火 / 水 / 闪电 · 只能带一个";
+    $("#levelup-sub").textContent = "火 / 闪电 / 奥术 · 只能带一个";
   } else {
     // level-up flourish: gallery「拾取爆发」on the player
     spawnFx(collectBurst, state.px, state.py, {}, 1.4);
     flashScreen(0.08);
     state.shake = Math.max(state.shake, 1.2);
-    const elName = state.element === "fire" ? "火焰" : state.element === "water" ? "水流" : "闪电";
+    const elName = state.element === "fire" ? "火焰"
+      : state.element === "volt" ? "闪电" : "奥术";
     showBanner(`${elName}进化 · Lv.${state.level}`);
     $("#levelup-title").textContent = `${elName}进化`;
     $("#levelup-sub").textContent = `Lv.${state.level}`;
@@ -1249,9 +1262,6 @@ const ATK = {
   tornado: 5,
   pillar: 22,
   meteor: 34,
-  ice: 14,
-  whirl: 6,
-  wave: 28,
   volt: 26,
   voltChain: 16,
   cloud: 7,
@@ -1259,6 +1269,9 @@ const ATK = {
   ball: 6,
   boom: 28,
   boomSplash: 16,
+  missile: 16,
+  star: 26,
+  burst: 32,
 };
 
 /** Base skill cooldowns (seconds) — snappy so fire skills keep raining. */
@@ -1266,14 +1279,14 @@ const SKILL_CD = {
   fire: 1.8,
   pillar: 2.6,
   meteor: 3.4,
-  ice: 2.8,
-  whirl: 3.2,
-  wave: 3.6,
   volt: 2.0,
   cloud: 4.2,
   coil: 5.0,
   ball: 3.5,
   boom: 3.5,
+  missile: 2.4,
+  star: 3.8,
+  burst: 3.2,
 };
 
 function hitDmg(base) {
@@ -1374,7 +1387,7 @@ function spawnMob() {
   const [ow, oh] = kind.mod.meta.size;
   const [ox, oy] = kind.mod.meta.origin;
   const seed = 1 + ((Math.random() * 97) | 0);
-  const fx = createFx(kind.mod, { x: ox, y: oy, seed });
+  const fx = gameFx(kind.mod, { x: ox, y: oy, seed });
   // advance a bit so a crowd isn't on the same frame
   fx.update(seed * 0.07);
 
@@ -1384,7 +1397,7 @@ function spawnMob() {
     spd: (elite ? 22 : 28) + Math.max(0, w - 2) * 0.9 + rand(-2, 3),
     r: kind.r,
     score: elite ? 25 : 8,
-    xp: elite ? 4 : 2,
+    xp: elite ? 3 : 1,
     coin: elite ? 2 : 1,
     elite: elite || kind.elite,
     boss: false,
@@ -1407,7 +1420,7 @@ function spawnBoss() {
   const [ow, oh] = kind.mod.meta.size;
   const [ox, oy] = kind.mod.meta.origin;
   const seed = 3 + ((Math.random() * 40) | 0);
-  const fx = createFx(kind.mod, { x: ox, y: oy, seed });
+  const fx = gameFx(kind.mod, { x: ox, y: oy, seed });
   fx.update(0.2);
   // park just off-screen toward the player so the HP bar is soon visible
   const [x, y] = spawnPointOutsideView(12);
@@ -1420,7 +1433,7 @@ function spawnBoss() {
     spd: 16 + w * 0.25,
     r: kind.r * 3.2,
     score: 220 + w * 25,
-    xp: 28 + (w / 2) | 0,
+    xp: 18 + (w / 3) | 0,
     coin: 10 + (w / 5) | 0,
     elite: true,
     boss: true,
@@ -1473,7 +1486,7 @@ function fireShot() {
     const bx = mx + pxN * side * gap;
     const by = my + pyN * side * gap;
     const [sx, sy] = worldToScreen(bx, by);
-    const inst = createFx(bulletTracer, {
+    const inst = gameFx(bulletTracer, {
       x: sx, y: sy, angle: ang,
       length: 22, speed: 280, light: 0.55, seed: (Math.random() * 1e6) | 0,
     });
@@ -1498,6 +1511,50 @@ function fireShot() {
   }
   syncHud();
   return true;
+}
+
+/** 奥术普攻：发射穿透奥术球。 */
+function fireArcaneOrb(dmg) {
+  const conf = BASIC_ATK.arcane;
+  const reach = (conf.reach || 240) * (0.92 + state.stats.range * 0.08);
+  const primary = nearestMob(state.px, state.py, reach);
+  if (!primary) return 0;
+  const [mx, my] = breathMouth(state.facing);
+  const ang = Math.atan2(primary.y - my, primary.x - mx);
+  state.facing = ang;
+  const ca = Math.cos(ang), sa = Math.sin(ang);
+  const spd = (conf.speed || 290) * (0.92 + state.stats.shotRate * 0.06);
+  const n = Math.max(1, state.stats.shotCount | 0);
+  const pxN = -sa, pyN = ca;
+  const pierce = Math.max(1, state.skillUp.orbPierce || conf.pierce || 8);
+  for (let i = 0; i < n; i++) {
+    const side = n <= 1 ? 0 : i - (n - 1) / 2;
+    const bx = mx + pxN * side * 5;
+    const by = my + pyN * side * 5;
+    const [sx, sy] = worldToScreen(bx, by);
+    const inst = gameFx(arcaneOrb, {
+      x: sx, y: sy,
+      light: 0.95,
+      seed: (Math.random() * 1e6) | 0,
+    });
+    bullets.push({
+      x: bx, y: by,
+      vx: ca * spd,
+      vy: sa * spd,
+      ang,
+      dmg,
+      life: 1.9,
+      pierceLeft: pierce,
+      hitSet: null,
+      target: null,
+      home: 0,
+      inst,
+      kind: "orb",
+      scale: FX_SCALE_ORB,
+      orbLift: ORB_LIFT,
+    });
+  }
+  return n;
 }
 
 /** Basic-attack kill explosion (爆裂击杀). */
@@ -1644,7 +1701,7 @@ function drawChainArcs(f) {
   }
 }
 
-/** Elemental basic attack: looping breath cone (fire/water) or pulsed chain (volt). */
+/** Elemental basic attack: looping breath cone (fire), chain (volt), or locked beam (arcane). */
 function updateBasicAttack(dt) {
   const el = state.element;
   const conf = BASIC_ATK[el];
@@ -1660,6 +1717,60 @@ function updateBasicAttack(dt) {
     return;
   }
 
+  // 奥术光束：手 → 敌人；视觉长度与伤害距离必须一致（不能枪短却打到远处）
+  if (conf.handOffset) {
+    let ang = Math.atan2(foe.y - state.py, foe.x - state.px);
+    const hx = state.px + Math.cos(ang) * 6;
+    const hy = state.py + Math.sin(ang) * 6 - 4;
+    ang = Math.atan2(foe.y - hy, foe.x - hx);
+    state.facing = ang;
+    // 枪尖钉在怪身上（世界像素 ≈ 屏幕像素）
+    const dist = Math.max(12, hypot(foe.x - hx, foe.y - hy));
+    const beamLen = dist; // 1:1，不再 /scale 再被 maxLength 截断
+
+    if (!basicBeam || basicBeam.element !== el || !basicBeam.inst) {
+      const [dsx, dsy] = beamDrawOrigin(hx, hy, ang, 1);
+      const inst = gameFx(conf.mod, {
+        x: dsx, y: dsy, angle: ang,
+        width: conf.width ?? 2.6,
+        length: beamLen,
+        // keep pixel core sharp — high lightK turns glow into a soft blur on 1:1 draw
+        light: 0.32,
+        seed: (Math.random() * 1e6) | 0,
+      });
+      basicBeam = { element: el, inst, ang, mx: hx, my: hy, tick: 0, target: foe, dist };
+    } else {
+      basicBeam.ang = ang;
+      basicBeam.mx = hx;
+      basicBeam.my = hy;
+      basicBeam.target = foe;
+      basicBeam.dist = dist;
+      basicBeam.inst.options.angle = ang;
+      basicBeam.inst.options.width = conf.width ?? 2.6;
+      basicBeam.inst.options.length = beamLen;
+      basicBeam.inst.update(dt * (2.2 + state.stats.shotRate * 0.35));
+    }
+
+    basicBeam.tick -= dt;
+    if (basicBeam.tick > 0) return;
+    basicBeam.tick = conf.tick / Math.max(0.55, 0.75 + state.stats.shotRate * 0.35);
+
+    const dmg = hitDmg(conf.dmg || ATK.breath);
+    // 只打光束实际覆盖到的线段（与 length 一致）
+    const tipX = hx + Math.cos(ang) * beamLen;
+    const tipY = hy + Math.sin(ang) * beamLen;
+    let hit = 0;
+    for (const m of mobs) {
+      if (m.hp <= 0) continue;
+      if (distToSegment(m.x, m.y, hx, hy, tipX, tipY) <= (m.r || 6) + 10) {
+        hurtMob(m, dmg, { spark: false });
+        hit++;
+      }
+    }
+    if (hit) state.shake = Math.max(state.shake, 0.2);
+    return;
+  }
+
   const [mx0, my0] = breathMouth(state.facing);
   let ang = Math.atan2(foe.y - my0, foe.x - mx0);
   state.facing = ang;
@@ -1667,9 +1778,9 @@ function updateBasicAttack(dt) {
 
   if (!basicBeam || basicBeam.element !== el) {
     let inst = null;
-    if (conf.mod && !conf.chain) {
+    if (conf.mod && !conf.chain && !conf.orb) {
       const [sx, sy] = worldToScreen(mx, my);
-      inst = createFx(conf.mod, {
+      inst = gameFx(conf.mod, {
         x: sx, y: sy, angle: ang, light: 1.1,
         seed: (Math.random() * 1e6) | 0,
         spread: conf.spread ?? conf.halfAng * 0.85,
@@ -1698,8 +1809,15 @@ function updateBasicAttack(dt) {
   const dmg = hitDmg(conf.dmg || ATK.breath);
 
   if (conf.chain) {
-    // 连锁闪电持续抽：有怪就跳，间隔跟射速走
     const n = fireBasicChain(mx, my, reach, dmg);
+    basicBeam.tick = n
+      ? conf.tick / Math.max(0.55, 0.75 + state.stats.shotRate * 0.35)
+      : 0.12;
+    return;
+  }
+
+  if (conf.orb) {
+    const n = fireArcaneOrb(dmg);
     basicBeam.tick = n
       ? conf.tick / Math.max(0.55, 0.75 + state.stats.shotRate * 0.35)
       : 0.12;
@@ -1720,9 +1838,10 @@ function updateBasicAttack(dt) {
 
 function spawnTornadoAt(tx, ty, target) {
   const [sx, sy] = worldToScreen(tx, ty);
-  const inst = createFx(fireTornado, {
+  const inst = gameFx(fireTornado, {
     x: sx, y: sy, height: 58, seed: (Math.random() * 1e6) | 0,
   });
+  while (tornados.length >= MAX_TORNADOS) tornados.shift();
   tornados.push({
     x: tx, y: ty,
     life: 2.2 * state.skillUp.fireLife,
@@ -1815,7 +1934,7 @@ function dropBurnPatch(x, y) {
   // ignition flash, then lingering ground blaze (meteor residual style — no woodpile)
   spawnFx(fireRing, x, y, { reach: 26, light: 0.85 }, 5.2);
   const [sx, sy] = worldToScreen(x, y);
-  const inst = createFx(groundFire, {
+  const inst = gameFx(groundFire, {
     x: sx, y: sy,
     height: 13,
     light: 1.05,
@@ -1829,91 +1948,6 @@ function dropBurnPatch(x, y) {
     dmg: hitDmg(ATK.tornado) * 0.45,
     inst,
   });
-}
-
-function castIce() {
-  // 水流：在敌人脚下掀起水花冲击，可多重
-  const reach = 220 * state.skillUp.waterRange;
-  const pool = [];
-  for (const m of mobs) {
-    if (m.hp <= 0) continue;
-    if (hypot(m.x - state.px, m.y - state.py) <= reach) pool.push(m);
-  }
-  if (!pool.length) return;
-  const n = state.skillUp.waterCount;
-  const targets = shuffle(pool).slice(0, n);
-  state.facing = Math.atan2(targets[0].y - state.py, targets[0].x - state.px);
-  playAnim(state.heroAnim, "ice");
-  const R = 42 * state.stats.range * state.skillUp.waterRange;
-  const dmg = hitDmg(ATK.ice);
-  for (const t of targets) {
-    const jx = t.x + rand(-6, 6);
-    const jy = t.y + rand(-5, 5);
-    spawnFx(waterSplash, jx, jy, { stone: false, light: 1.05 }, 2.8);
-    hurtMob(t, dmg, { spark: true });
-    for (const m of mobs) {
-      if (m.hp <= 0 || m === t) continue;
-      if (hypot(m.x - jx, m.y - jy) < R) hurtMob(m, dmg * 0.65, { spark: true });
-    }
-  }
-  state.hitStop = Math.max(state.hitStop, 0.04);
-  state.shake = Math.max(state.shake, 1.3);
-}
-
-function spawnWhirlAt(wx, wy) {
-  const [sx, sy] = worldToScreen(wx, wy);
-  const inst = createFx(whirlpool, {
-    x: sx, y: sy,
-    seed: (Math.random() * 1e6) | 0,
-  });
-  whirlpools.push({
-    x: wx, y: wy,
-    life: 3.4 * state.skillUp.whirlLife,
-    tick: 0,
-    r: 38 * state.stats.range,
-    dmg: hitDmg(ATK.whirl),
-    inst,
-  });
-}
-
-function castWhirl() {
-  // 漩涡：在敌人脚下张开持续卷吸的涡旋
-  const n = state.skillUp.whirlCount;
-  const targets = nearestMobs(state.px, state.py, Math.max(4, n * 2), 230);
-  if (!targets.length) return false;
-  playAnim(state.heroAnim, "ice");
-  const picks = shuffle(targets.slice()).slice(0, n);
-  state.facing = Math.atan2(picks[0].y - state.py, picks[0].x - state.px);
-  for (const t of picks) {
-    spawnWhirlAt(t.x + rand(-4, 4), t.y + rand(-3, 3));
-  }
-  state.shake = Math.max(state.shake, 1.1);
-  return true;
-}
-
-function castWave() {
-  // 海浪拍岸：浪头卷起再砸下，冲击一片
-  const n = state.skillUp.waveCount;
-  const targets = nearestMobs(state.px, state.py, Math.max(4, n * 2), 240);
-  if (!targets.length) return false;
-  playAnim(state.heroAnim, "ice");
-  const picks = shuffle(targets.slice()).slice(0, n);
-  state.facing = Math.atan2(picks[0].y - state.py, picks[0].x - state.px);
-  const dmg = hitDmg(ATK.wave);
-  const speed = 2.1; // crash ~1.2s in FX → ~0.57s game time
-  for (const t of picks) {
-    const jx = t.x + rand(-10, 10);
-    const jy = t.y + rand(-6, 6);
-    spawnFx(waveCrash, jx, jy, { light: 1.05, scale: 0.72 }, speed);
-    skillHits.push({
-      delay: 1.2 / speed,
-      x: jx, y: jy,
-      r: 58 * state.stats.range * state.skillUp.waterRange,
-      dmg,
-      shake: 2.0,
-    });
-  }
-  return true;
 }
 
 function castVolt() {
@@ -1946,7 +1980,8 @@ function castCloud() {
   for (const t of picks) {
     const x = t.x + rand(-8, 8), y = t.y + rand(-6, 6);
     const [sx, sy] = worldToScreen(x, y);
-    const inst = createFx(stormCloud, { x: sx, y: sy, seed: (Math.random() * 1e6) | 0 });
+    const inst = gameFx(stormCloud, { x: sx, y: sy, seed: (Math.random() * 1e6) | 0 });
+    while (stormClouds.length >= MAX_CLOUDS) stormClouds.shift();
     stormClouds.push({
       x, y,
       life: 4.2,
@@ -1971,7 +2006,8 @@ function castCoil() {
   for (const t of picks) {
     const x = t.x + rand(-6, 6), y = t.y + rand(-4, 4);
     const [sx, sy] = worldToScreen(x, y);
-    const inst = createFx(teslaCoil, { x: sx, y: sy, seed: (Math.random() * 1e6) | 0 });
+    const inst = gameFx(teslaCoil, { x: sx, y: sy, seed: (Math.random() * 1e6) | 0 });
+    while (teslaCoils.length >= MAX_COILS) teslaCoils.shift();
     teslaCoils.push({
       x, y,
       life: 5.2,
@@ -1996,7 +2032,8 @@ function castBall() {
   for (const t of picks) {
     const x = state.px + rand(-10, 10), y = state.py + rand(-8, 8);
     const [sx, sy] = worldToScreen(x, y);
-    const inst = createFx(ballLightning, { x: sx, y: sy, seed: (Math.random() * 1e6) | 0 });
+    const inst = gameFx(ballLightning, { x: sx, y: sy, seed: (Math.random() * 1e6) | 0 });
+    while (ballOrbs.length >= MAX_BALLS) ballOrbs.shift();
     ballOrbs.push({
       x, y,
       life: 3.6 * state.skillUp.ballLife,
@@ -2011,13 +2048,36 @@ function castBall() {
   return true;
 }
 
-/** Place arcane-beam origin so local hand (BEAM_HX, BEAM_HY) sits on the muzzle. */
-function beamOriginAt(mx, my, ang) {
+/** World-space FX origin so local hand lands on muzzle (unscaled / laser path). */
+function beamOriginAt(mx, my, ang, scale = 1) {
   const ca = Math.cos(ang), sa = Math.sin(ang);
+  const hx = BEAM_HX * scale, hy = BEAM_HY * scale;
   return [
-    mx - ca * BEAM_HX + sa * BEAM_HY,
-    my - sa * BEAM_HX - ca * BEAM_HY,
+    mx - ca * hx + sa * hy,
+    my - sa * hx - ca * hy,
   ];
+}
+
+/**
+ * Screen-space draw origin for arcane-beam: after drawFxScaled, local (BEAM_HX, BEAM_HY)
+ * must land exactly on the hand/mouth world point (mx, my).
+ */
+function beamDrawOrigin(mx, my, ang, scale) {
+  const [msx, msy] = worldToScreen(mx, my);
+  const ca = Math.cos(ang), sa = Math.sin(ang);
+  // painter rotate then nearest-neighbour scale
+  const dx = scale * (BEAM_HX * ca - BEAM_HY * sa);
+  const dy = scale * (BEAM_HX * sa + BEAM_HY * ca);
+  return [msx - dx, msy - dy];
+}
+
+/** Distance from point P to segment AB. */
+function distToSegment(px, py, ax, ay, bx, by) {
+  const abx = bx - ax, aby = by - ay;
+  const apx = px - ax, apy = py - ay;
+  const ab2 = abx * abx + aby * aby || 1;
+  const t = Math.max(0, Math.min(1, (apx * abx + apy * aby) / ab2));
+  return Math.hypot(px - (ax + abx * t), py - (ay + aby * t));
 }
 
 function pickLaserTargets(count, reach) {
@@ -2048,9 +2108,9 @@ function spawnLaserAt(t, life) {
   const dist = Math.max(12, hypot(t.x - mx, t.y - my));
   const [ox, oy] = beamOriginAt(mx, my, ang);
   const [sx, sy] = worldToScreen(ox, oy);
-  const inst = createFx(arcaneBeam, {
+  const inst = gameFx(arcaneBeam, {
     x: sx, y: sy, angle: ang,
-    width: 2.2, length: dist, light: 0.85,
+    width: 2.2, length: dist, light: 0.32,
     seed: (Math.random() * 1e6) | 0,
   });
   lasers.push({
@@ -2079,6 +2139,81 @@ function castBoom() {
   for (const t of targets) spawnLaserAt(t, life);
   state.hitStop = Math.max(state.hitStop, 0.04);
   state.shake = Math.max(state.shake, 1.2);
+}
+
+function castMissile() {
+  // 奥术飞弹：初始 1 发，升级可多重
+  const n = state.skillUp.missileCount;
+  const targets = nearestMobs(state.px, state.py, Math.max(4, n * 2), 230);
+  if (!targets.length) return false;
+  playAnim(state.heroAnim, "boom");
+  const picks = shuffle(targets.slice()).slice(0, n);
+  state.facing = Math.atan2(picks[0].y - state.py, picks[0].x - state.px);
+  const dmg = hitDmg(ATK.missile);
+  const speed = 2.2;
+  for (const t of picks) {
+    spawnFx(arcaneMissiles, state.px, state.py, {
+      angle: Math.atan2(t.y - state.py, t.x - state.px),
+      light: 1.05,
+      scale: 0.72,
+    }, speed);
+    skillHits.push({
+      delay: 0.55 / speed,
+      x: t.x, y: t.y,
+      r: 28 * state.stats.range,
+      dmg,
+      shake: 1.2,
+    });
+  }
+  return true;
+}
+
+function castStar() {
+  // 星落：星光坠落砸一片
+  const n = state.skillUp.starCount;
+  const targets = nearestMobs(state.px, state.py, Math.max(4, n * 2), 240);
+  if (!targets.length) return false;
+  playAnim(state.heroAnim, "boom");
+  const picks = shuffle(targets.slice()).slice(0, n);
+  state.facing = Math.atan2(picks[0].y - state.py, picks[0].x - state.px);
+  const dmg = hitDmg(ATK.star);
+  const speed = 1.0;
+  for (const t of picks) {
+    const jx = t.x + rand(-10, 10), jy = t.y + rand(-6, 6);
+    spawnFx(starFall, jx, jy, { light: 1.2, scale: 1.15 }, speed);
+    skillHits.push({
+      delay: 0.95 / speed,
+      x: jx, y: jy,
+      r: 72 * state.stats.range,
+      dmg,
+      shake: 2.0,
+    });
+  }
+  return true;
+}
+
+function castBurst() {
+  // 法力爆发：自身周围爆发
+  const foes = nearestMobs(state.px, state.py, 1, 200);
+  if (!foes.length) return false;
+  playAnim(state.heroAnim, "boom");
+  const dmg = hitDmg(ATK.burst);
+  const n = state.skillUp.burstCount;
+  const speed = 2.3;
+  for (let i = 0; i < n; i++) {
+    const ox = state.px + rand(-8, 8);
+    const oy = state.py + rand(-6, 6);
+    spawnFx(manaBurst, ox, oy, { light: 1.15, scale: 0.78 }, speed / (1 + i * 0.15));
+    skillHits.push({
+      delay: 0.22 / speed + i * 0.32,
+      x: ox, y: oy,
+      r: 72 * state.stats.range,
+      dmg,
+      shake: 2.0,
+    });
+  }
+  state.shake = Math.max(state.shake, 1.6);
+  return true;
 }
 
 function laserTipBoom(tx, ty) {
@@ -2158,7 +2293,7 @@ function pauseGame() {
   state.paused = true;
   state.mode = "pause";
   stickEnd();
-  keys.clear();
+  // keep keys — clearing here makes held WASD dead after resume until re-press
   $("#pause").hidden = false;
   $("#stick").hidden = true;
   $("#pause-fab").hidden = true;
@@ -2212,10 +2347,11 @@ function gameOver() {
 
 function readMoveInput() {
   let mx = 0, my = 0;
-  if (keys.has("ArrowLeft") || keys.has("a") || keys.has("A")) mx -= 1;
-  if (keys.has("ArrowRight") || keys.has("d") || keys.has("D")) mx += 1;
-  if (keys.has("ArrowUp") || keys.has("w") || keys.has("W")) my -= 1;
-  if (keys.has("ArrowDown") || keys.has("s") || keys.has("S")) my += 1;
+  // use e.code (KeyW…) so Shift/Caps won't desync keydown/keyup
+  if (keys.has("ArrowLeft") || keys.has("KeyA")) mx -= 1;
+  if (keys.has("ArrowRight") || keys.has("KeyD")) mx += 1;
+  if (keys.has("ArrowUp") || keys.has("KeyW")) my -= 1;
+  if (keys.has("ArrowDown") || keys.has("KeyS")) my += 1;
   const keyMove = mx !== 0 || my !== 0;
   // keyboard wins while held; otherwise use floating stick
   if (!keyMove && stick.active) {
@@ -2227,6 +2363,16 @@ function readMoveInput() {
   else { mx = 0; my = 0; }
   state.moveX = mx;
   state.moveY = my;
+}
+
+/** Apply WASD / stick displacement for this frame (also during hit-stop). */
+function applyPlayerMove(dt) {
+  readMoveInput();
+  const spd = 78 * state.stats.move;
+  state.px = clamp(state.px + state.moveX * spd * dt, 12, MAP - 12);
+  state.py = clamp(state.py + state.moveY * spd * dt, 12, MAP - 12);
+  state.moving = !!(state.moveX || state.moveY);
+  if (state.moving) state.walkT += dt * (7.5 + state.stats.move * 1.5);
 }
 
 function update(dt) {
@@ -2258,6 +2404,13 @@ function update(dt) {
 
   if (state.hitStop > 0) {
     state.hitStop -= dt;
+    // keep strafing responsive — only combat/FX freeze, not WASD
+    applyPlayerMove(dt);
+    {
+      const foe = nearestMob(state.px, state.py, 200);
+      if (foe) state.facing = Math.atan2(foe.y - state.py, foe.x - state.px);
+      else if (state.moving) state.facing = Math.atan2(state.moveY, state.moveX);
+    }
     for (const f of fxList) {
       f.inst.update(dt * 0.15 * f.speed);
       f.life -= dt * 0.15;
@@ -2280,12 +2433,7 @@ function update(dt) {
   }
   if (state.shake > 0) state.shake = Math.max(0, state.shake - dt * 8);
 
-  readMoveInput();
-  const spd = 78 * state.stats.move;
-  state.px = clamp(state.px + state.moveX * spd * dt, 12, MAP - 12);
-  state.py = clamp(state.py + state.moveY * spd * dt, 12, MAP - 12);
-  state.moving = !!(state.moveX || state.moveY);
-  if (state.moving) state.walkT += dt * (7.5 + state.stats.move * 1.5);
+  applyPlayerMove(dt);
   // face the nearest threat while fighting; only face move when nothing to shoot
   {
     const foe = nearestMob(state.px, state.py, 200);
@@ -2333,7 +2481,7 @@ function update(dt) {
     state.spawnAcc = 0;
   }
 
-  // 元素普攻：火焰吐息 / 水枪 / 连锁闪电
+  // 元素普攻：火焰吐息 / 连锁闪电 / 奥术光束
   if (state.element) {
     updateBasicAttack(dt);
   } else {
@@ -2371,39 +2519,6 @@ function update(dt) {
     }
   }
   queueSkillHits(dt);
-  if (state.skills.ice) {
-    state.iceCd -= dt;
-    if (state.iceCd <= 0) {
-      const any = nearestMob(state.px, state.py, 220 * state.skillUp.waterRange);
-      if (any) {
-        castIce();
-        state.iceCdMax = SKILL_CD.ice * state.skillUp.waterCd;
-        state.iceCd = state.iceCdMax;
-      }
-    }
-  }
-  if (state.skills.whirl) {
-    state.whirlCd -= dt;
-    if (state.whirlCd <= 0) {
-      if (castWhirl()) {
-        state.whirlCdMax = SKILL_CD.whirl * state.skillUp.waterCd;
-        state.whirlCd = state.whirlCdMax;
-      } else {
-        state.whirlCd = 0.4;
-      }
-    }
-  }
-  if (state.skills.wave) {
-    state.waveCd -= dt;
-    if (state.waveCd <= 0) {
-      if (castWave()) {
-        state.waveCdMax = SKILL_CD.wave * state.skillUp.waterCd;
-        state.waveCd = state.waveCdMax;
-      } else {
-        state.waveCd = 0.45;
-      }
-    }
-  }
   if (state.skills.volt) {
     state.voltCd -= dt;
     if (state.voltCd <= 0) {
@@ -2445,6 +2560,39 @@ function update(dt) {
       }
     }
   }
+  if (state.skills.missile) {
+    state.missileCd -= dt;
+    if (state.missileCd <= 0) {
+      if (castMissile()) {
+        state.missileCdMax = SKILL_CD.missile / (0.9 + state.stats.shotRate * 0.08);
+        state.missileCd = state.missileCdMax;
+      } else {
+        state.missileCd = 0.35;
+      }
+    }
+  }
+  if (state.skills.star) {
+    state.starCd -= dt;
+    if (state.starCd <= 0) {
+      if (castStar()) {
+        state.starCdMax = SKILL_CD.star / (0.9 + state.stats.shotRate * 0.05);
+        state.starCd = state.starCdMax;
+      } else {
+        state.starCd = 0.45;
+      }
+    }
+  }
+  if (state.skills.burst) {
+    state.burstCd -= dt;
+    if (state.burstCd <= 0) {
+      if (castBurst()) {
+        state.burstCdMax = SKILL_CD.burst / (0.9 + state.stats.shotRate * 0.06);
+        state.burstCd = state.burstCdMax;
+      } else {
+        state.burstCd = 0.4;
+      }
+    }
+  }
   if ((state.time * 10 | 0) !== ((state.time - dt) * 10 | 0)) syncSkillDock();
 
   updateLasers(dt);
@@ -2467,7 +2615,8 @@ function update(dt) {
     for (const m of mobs) {
       if (m.hp <= 0) continue;
       if (b.hitSet && b.hitSet.has(m)) continue;
-      if (hypot(m.x - b.x, m.y - b.y) < m.r + 4) {
+      const hitR = b.kind === "orb" ? 10 : 4;
+      if (hypot(m.x - b.x, m.y - b.y) < m.r + hitR) {
         const killed = hurtMob(m, b.dmg);
         if (killed && state.stats.killBoom) shotKillBoom(m.x, m.y);
         if ((b.pierceLeft | 0) <= 0) {
@@ -2538,38 +2687,6 @@ function update(dt) {
   }
   for (let i = burnPatches.length - 1; i >= 0; i--) {
     if (burnPatches[i].life <= 0) burnPatches.splice(i, 1);
-  }
-
-  // water whirlpools — linger, pull + tick damage
-  for (const w of whirlpools) {
-    w.life -= dt;
-    w.tick -= dt;
-    const [sx, sy] = worldToScreen(w.x, w.y);
-    w.inst.options.x = sx;
-    w.inst.options.y = sy;
-    w.inst.update(dt);
-    for (const m of mobs) {
-      if (m.hp <= 0) continue;
-      const dx = w.x - m.x, dy = w.y - m.y;
-      const d = Math.hypot(dx, dy) || 1;
-      if (d < w.r + (m.r || 6) + 18) {
-        const pull = Math.min(1, (w.r + 18) / d) * 52 * dt;
-        m.x += (dx / d) * pull;
-        m.y += (dy / d) * pull;
-      }
-    }
-    if (w.tick <= 0) {
-      w.tick = 0.2;
-      for (const m of mobs) {
-        if (m.hp <= 0) continue;
-        if (hypot(m.x - w.x, m.y - w.y) < w.r + (m.r || 6)) {
-          hurtMob(m, w.dmg);
-        }
-      }
-    }
-  }
-  for (let i = whirlpools.length - 1; i >= 0; i--) {
-    if (whirlpools[i].life <= 0) whirlpools.splice(i, 1);
   }
 
   // storm clouds — linger overhead, periodic zap
@@ -2717,9 +2834,48 @@ function px(f, x, y, c, lit) {
   if (lit) f.light[iy * f.w + ix] = lit;
 }
 
-/** Draw a gallery FX into the view at hero scale (nearest-neighbour shrink). */
+/** Clear only a scratch rect (avoids wiping the whole 480² buffer per FX). */
+function clearFrameRect(f, x0, y0, rw, rh) {
+  let x = x0 | 0, y = y0 | 0, w = rw | 0, h = rh | 0;
+  if (x < 0) { w += x; x = 0; }
+  if (y < 0) { h += y; y = 0; }
+  const x1 = Math.min(f.w, x + w), y1 = Math.min(f.h, y + h);
+  if (x >= x1 || y >= y1) return;
+  const C = f.color, L = f.light, fw = f.w;
+  for (let row = y; row < y1; row++) {
+    const i = row * fw;
+    C.fill(0, i + x, i + x1);
+    L.fill(0, i + x, i + x1);
+  }
+}
+
+/**
+ * Draw a gallery FX into the view at hero scale (nearest-neighbour shrink).
+ * Culls when fully off-screen and only blits the visible dest; do not crop by
+ * meta.size — that clipped trails/glow into a hard rectangle (陨石切开).
+ */
 function drawFxScaled(f, inst, sx, sy, scale = FX_SCALE_FX, oy = FX_OY, ox = FX_OX) {
-  clearFrame(FX_SCRATCH);
+  const FW = f.w, FH = f.h;
+  const SW = FX_SCRATCH.w, SH = FX_SCRATCH.h;
+  const inv = 1 / scale;
+  const dx0 = (sx - ox * scale) | 0;
+  const dy0 = (sy - oy * scale) | 0;
+  const dw = (SW * scale) | 0;
+  const dh = (SH * scale) | 0;
+  const x0 = Math.max(0, dx0);
+  const y0 = Math.max(0, dy0);
+  const x1 = Math.min(FW, dx0 + dw);
+  const y1 = Math.min(FH, dy0 + dh);
+  if (x0 >= x1 || y0 >= y1) return;
+
+  // Clear only the scratch region that maps onto the visible dest (+1px sample margin)
+  let srcX = Math.max(0, Math.floor((x0 - dx0) * inv) - 1);
+  let srcY = Math.max(0, Math.floor((y0 - dy0) * inv) - 1);
+  let srcX1 = Math.min(SW, Math.ceil((x1 - dx0) * inv) + 1);
+  let srcY1 = Math.min(SH, Math.ceil((y1 - dy0) * inv) + 1);
+  if (srcX <= 0 && srcY <= 0 && srcX1 >= SW && srcY1 >= SH) clearFrame(FX_SCRATCH);
+  else clearFrameRect(FX_SCRATCH, srcX, srcY, srcX1 - srcX, srcY1 - srcY);
+
   const savedX = inst.options.x, savedY = inst.options.y;
   inst.options.x = ox;
   inst.options.y = oy;
@@ -2728,43 +2884,38 @@ function drawFxScaled(f, inst, sx, sy, scale = FX_SCALE_FX, oy = FX_OY, ox = FX_
   inst.options.x = savedX;
   inst.options.y = savedY;
 
-  const inv = 1 / scale;
-  const dw = (FX_SCRATCH.w * scale) | 0;
-  const dh = (FX_SCRATCH.h * scale) | 0;
-  const dx0 = (sx - ox * scale) | 0;
-  const dy0 = (sy - oy * scale) | 0;
-  const FW = f.w, FH = f.h;
-  for (let y = 0; y < dh; y++) {
-    const sy0 = Math.min(FX_SCRATCH.h - 1, (y * inv) | 0);
-    for (let x = 0; x < dw; x++) {
-      const sx0 = Math.min(FX_SCRATCH.w - 1, (x * inv) | 0);
-      const i = sy0 * FX_SCRATCH.w + sx0;
-      const c = FX_SCRATCH.color[i];
-      const lit = FX_SCRATCH.light[i];
+  const SC = FX_SCRATCH.color, SL = FX_SCRATCH.light;
+  const FC = f.color, FL = f.light;
+  for (let y = y0; y < y1; y++) {
+    const sy0 = Math.min(SH - 1, Math.max(0, ((y - dy0) * inv) | 0));
+    const srcRow = sy0 * SW;
+    const dstRow = y * FW;
+    for (let x = x0; x < x1; x++) {
+      const sx0 = Math.min(SW - 1, Math.max(0, ((x - dx0) * inv) | 0));
+      const i = srcRow + sx0;
+      const c = SC[i];
+      const lit = SL[i];
       if (!c && !lit) continue;
-      const dx = dx0 + x, dy = dy0 + y;
-      if (dx < 0 || dy < 0 || dx >= FW || dy >= FH) continue;
-      const di = dy * FW + dx;
+      const di = dstRow + x;
       if (c) {
         const ca = c >>> 24;
-        if (ca >= 250) f.color[di] = c;
+        if (ca >= 250) FC[di] = c;
         else if (ca > 0) {
-          // soft veil / smoke: blend over the playfield instead of stamping opaque black
-          const d = f.color[di], a = ca / 255, ia = 1 - a;
+          const d = FC[di], a = ca / 255, ia = 1 - a;
           const r = ((c & 255) * a + (d & 255) * ia) | 0;
           const g = (((c >>> 8) & 255) * a + ((d >>> 8) & 255) * ia) | 0;
           const b = (((c >>> 16) & 255) * a + ((d >>> 16) & 255) * ia) | 0;
-          f.color[di] = (255 << 24) | (b << 16) | (g << 8) | r;
+          FC[di] = (255 << 24) | (b << 16) | (g << 8) | r;
         }
       }
       if (lit) {
-        const cur = f.light[di];
-        if (!cur) f.light[di] = lit;
+        const cur = FL[di];
+        if (!cur) FL[di] = lit;
         else {
           const r = Math.min(255, (cur & 255) + (lit & 255));
           const g = Math.min(255, ((cur >>> 8) & 255) + ((lit >>> 8) & 255));
           const b = Math.min(255, ((cur >>> 16) & 255) + ((lit >>> 16) & 255));
-          f.light[di] = (255 << 24) | (b << 16) | (g << 8) | r;
+          FL[di] = (255 << 24) | (b << 16) | (g << 8) | r;
         }
       }
     }
@@ -2906,13 +3057,6 @@ function render() {
     drawFxScaled(f, b.inst, sx, sy, FX_SCALE_BURN);
   }
 
-  // 漩涡：地面涡旋（角色下面）
-  for (const w of whirlpools) {
-    if (!w.inst) continue;
-    const [sx, sy] = worldToScreen(w.x, w.y);
-    drawFxScaled(f, w.inst, sx, sy, FX_SCALE_WHIRL);
-  }
-
   // 雷云 / 线圈 / 球闪（地面层）
   for (const c of stormClouds) {
     if (!c.inst) continue;
@@ -2946,12 +3090,22 @@ function render() {
     drawTopHero(f, sx, sy, state.facing, state.iFrames > 0);
   }
 
-  // elemental basic breath / water gun — centered scratch so aiming up/left doesn't clip
+  // elemental basic breath / arcane beam
   if (basicBeam?.inst) {
     const conf = BASIC_ATK[basicBeam.element];
-    const [sx, sy] = worldToScreen(basicBeam.mx, basicBeam.my);
     basicBeam.inst.options.angle = basicBeam.ang;
-    drawFxScaled(f, basicBeam.inst, sx, sy, conf?.scale || FX_SCALE_BREATH, BEAM_OY, BEAM_OX);
+    if (conf?.directBeam || conf?.handOffset) {
+      // 直接画到场地帧：长度=到怪距离，伤害与枪尖对齐，不会短一截却飘伤害
+      const [sx, sy] = beamDrawOrigin(basicBeam.mx, basicBeam.my, basicBeam.ang, 1);
+      basicBeam.inst.options.x = sx;
+      basicBeam.inst.options.y = sy;
+      basicBeam.inst.draw(f, "back");
+      basicBeam.inst.draw(f, "front");
+    } else {
+      const scale = conf?.scale || FX_SCALE_BREATH;
+      const [sx, sy] = worldToScreen(basicBeam.mx, basicBeam.my);
+      drawFxScaled(f, basicBeam.inst, sx, sy, scale, BEAM_OY, BEAM_OX);
+    }
   }
 
   // 连锁闪电：电弧钉在真实目标上（手 → 怪1 → 怪2…）
@@ -2965,12 +3119,15 @@ function render() {
     px(f, sx + ca, sy + sa, 0xffc8e8ff, 0xff4060c0);
   }
 
-  // short gallery tracers (shrunk)
+  // short gallery tracers / 奥术球 (shrunk)
   for (const b of bullets) {
     if (!b.inst) continue;
     const [sx, sy] = worldToScreen(b.x, b.y);
     b.inst.options.angle = b.ang;
-    drawFxScaled(f, b.inst, sx, sy, FX_SCALE_BULLET, 130);
+    const scale = b.scale || FX_SCALE_BULLET;
+    // 奥术球本地原点在脚下、球浮在上方：补 lift 让球心对准弹道
+    const lift = (b.orbLift || 0) * scale;
+    drawFxScaled(f, b.inst, sx, sy + lift, scale, b.kind === "orb" ? 200 : 130);
   }
 
   // fire tornados (shrunk)
@@ -3015,22 +3172,25 @@ function render() {
 
 // —— input: keyboard + floating virtual stick ——
 window.addEventListener("keydown", (e) => {
-  if (e.key === "Escape" || e.key === "p" || e.key === "P") {
+  // always track physical keys (even while paused) so resume keeps held WASD
+  if (!e.repeat) keys.add(e.code);
+  if (e.code === "Escape" || e.code === "KeyP") {
     e.preventDefault();
     if (state.mode === "play" && !state.paused) pauseGame();
     else if (state.mode === "pause") resumeGame();
     return;
   }
-  if (state.mode === "pause") return;
-  keys.add(e.key);
-  if (["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", " "].includes(e.key)) e.preventDefault();
-  if (state.mode === "title" && (e.key === "Enter" || e.key === " ")) begin();
+  if (["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Space"].includes(e.code)) e.preventDefault();
+  if (state.mode === "title" && (e.code === "Enter" || e.code === "Space")) begin();
 });
-window.addEventListener("keyup", (e) => keys.delete(e.key));
+window.addEventListener("keyup", (e) => keys.delete(e.code));
 window.addEventListener("blur", () => {
   keys.clear();
   stickEnd();
   if (state.mode === "play" && !state.paused) pauseGame();
+});
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) keys.clear();
 });
 
 const knob = $("#knob");
@@ -3158,24 +3318,12 @@ const LAB_FX = [
       const ang = Math.atan2(lab.my - lab.hy, lab.mx - lab.hx);
       lab.facing = ang;
       playAnim(lab.anim, "fire");
-      const inst = createFx(fireTornado, {
+      const inst = gameFx(fireTornado, {
         x: lab.mx, y: lab.my, height: 58, seed: (Math.random() * 1e6) | 0,
       });
       lab.tornados.push({ x: lab.mx, y: lab.my, life: 2.4, inst });
       lab.dummy.flash = 0.3;
       lab.shake = 1.2;
-    },
-  },
-  {
-    id: "ice", name: "水流冲击", cls: "ice",
-    play() {
-      const ang = Math.atan2(lab.my - lab.hy, lab.mx - lab.hx);
-      lab.facing = ang;
-      playAnim(lab.anim, "ice");
-      labSpawn(waterSplash, lab.mx, lab.my, { stone: false, light: 1.05 }, 2.8);
-      lab.dummy.flash = 0.3;
-      lab.shake = 1.3;
-      labHitDmg(ATK.ice, true);
     },
   },
   {
@@ -3212,7 +3360,7 @@ const LAB_FX = [
   {
     id: "level", name: "升级爆发", cls: "holy",
     play() {
-      playAnim(lab.anim, "ice");
+      playAnim(lab.anim, "boom");
       labSpawn(collectBurst, lab.hx, lab.hy, {}, 1.3);
       lab.shake = 1.2;
     },
@@ -3221,7 +3369,7 @@ const LAB_FX = [
 
 function labSpawn(mod, x, y, o = {}, speed = 2.2) {
   const { direct, ...opts } = o;
-  const inst = createFx(mod, { x, y, seed: (Math.random() * 1e6) | 0, ...opts });
+  const inst = gameFx(mod, { x, y, seed: (Math.random() * 1e6) | 0, ...opts });
   lab.fx.push({
     inst, speed,
     life: (mod.meta?.duration ?? 1) / speed + 0.05,
@@ -3235,7 +3383,7 @@ function labResetDummy() {
   const kind = CRITTER_POOL.find((c) => c.id === "slime") || CRITTER_POOL[0];
   const [ow, oh] = kind.mod.meta.size;
   const [ox, oy] = kind.mod.meta.origin;
-  const fx = createFx(kind.mod, { x: ox, y: oy, seed: 5 });
+  const fx = gameFx(kind.mod, { x: ox, y: oy, seed: 5 });
   lab.dummy = { fx, fw: ow, fh: oh, fox: ox, foy: oy, flash: 0 };
 }
 
