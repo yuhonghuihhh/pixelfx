@@ -26,4 +26,7 @@ createServer(async (req, res) => {
   } catch {
     res.writeHead(404).end("not found");
   }
-}).listen(PORT, () => console.log(`gallery: http://localhost:${PORT}/gallery/`));
+}).listen(PORT, () => {
+  console.log(`game:    http://localhost:${PORT}/game/`);
+  console.log(`gallery: http://localhost:${PORT}/gallery/`);
+});

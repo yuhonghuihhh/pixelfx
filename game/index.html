@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+  <title>像素对决</title>
+  <meta name="description" content="侧视主动战斗 · 训练场木人 · Boss 战">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div id="app">
+    <header class="top">
+      <div class="brand">像素对决</div>
+      <div class="hint" id="hint">A/D 移动 · 1–5 技能 · Esc 暂停</div>
+    </header>
+
+    <div class="stage-wrap" id="stage">
+      <canvas id="game" width="640" height="360" aria-label="战斗画面"></canvas>
+
+      <div class="hud" id="hud" hidden>
+        <div class="bar player">
+          <span>你</span>
+          <i><b id="hp"></b></i>
+        </div>
+        <div class="bar boss" id="foe-bar">
+          <span id="boss-name">木人</span>
+          <i><b id="boss-hp"></b></i>
+        </div>
+      </div>
+
+      <div class="dock" id="dock" hidden></div>
+
+      <div class="banner" id="banner" hidden></div>
+
+      <section class="panel" id="title">
+        <h1>像素对决</h1>
+        <p class="tag">侧视近战 · 主动出手 · 类造梦操作</p>
+        <ul class="tips">
+          <li>先挑 <b>5</b> 个技能进编队，再开战</li>
+          <li>点击技能可看预览，再点一次加入 / 卸下</li>
+          <li><b>A / D</b> 移动 · <b>1–5</b> 释放编队技能</li>
+        </ul>
+        <div class="title-actions">
+          <button type="button" class="btn" id="start-train">训练场</button>
+          <button type="button" class="btn" id="start-boss">Boss 战</button>
+        </div>
+        <a class="back" href="/gallery/">← 特效画廊</a>
+      </section>
+
+      <section class="panel skills-panel" id="skills" hidden>
+        <div class="skills-head">
+          <div>
+            <h2>选择技能</h2>
+            <p class="tag" id="skills-sub">点选预览并编入 · 再点卸下 · 已选 <b id="pick-count">0</b>/5</p>
+          </div>
+          <button type="button" class="btn ghost" id="skills-back">返回</button>
+        </div>
+
+        <div class="skills-body">
+          <div class="skills-grid" id="skills-grid"></div>
+          <aside class="skills-preview">
+            <canvas id="preview" width="280" height="168" aria-label="技能预览"></canvas>
+            <div class="preview-meta">
+              <strong id="preview-name">点选技能</strong>
+              <span id="preview-desc">预览会在这里播放画廊演出</span>
+            </div>
+          </aside>
+        </div>
+
+        <div class="loadout">
+          <div class="loadout-slots" id="loadout-slots"></div>
+          <div class="title-actions">
+            <button type="button" class="btn ghost" id="skills-fill">推荐五招</button>
+            <button type="button" class="btn" id="skills-go" disabled>开战</button>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel" id="pause" hidden>
+        <h2>暂停</h2>
+        <p class="tag">喘口气再战</p>
+        <div class="title-actions">
+          <button type="button" class="btn" id="resume">继续</button>
+          <button type="button" class="btn ghost" id="quit">回标题</button>
+        </div>
+      </section>
+
+      <section class="panel" id="over" hidden>
+        <h2 id="over-title">胜利</h2>
+        <p class="tag" id="over-sub"></p>
+        <div class="title-actions">
+          <button type="button" class="btn" id="again">再来一次</button>
+          <button type="button" class="btn ghost" id="over-quit">回标题</button>
+        </div>
+      </section>
+    </div>
+  </div>
+  <script type="module" src="app.js"></script>
+</body>
+</html>

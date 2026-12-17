@@ -1,0 +1,1172 @@
+// 像素对决 — 侧视主动战斗：训练场木人 + Boss 战（A/D 移动，J/K/U 攻击）
+
+import {
+  createFrame, clearFrame, createFx, actSpan, composite, posed, poseAt, READY, Target, PAL,
+} from "../src/core/index.js";
+import { renderSkillIcon, SkillPreview, cloneIcon } from "./skills-ui.js";
+import * as swordSlash from "../src/fx/melee/sword-slash.js";
+import * as dashStrike from "../src/fx/moves/dash-strike.js";
+import * as fireballThrow from "../src/fx/moves/fireball-throw.js";
+import * as earthStomp from "../src/fx/moves/earth-stomp.js";
+import * as groundPound from "../src/fx/moves/ground-pound.js";
+import * as holySmite from "../src/fx/moves/holy-smite.js";
+import * as iceLanceThrow from "../src/fx/moves/ice-lance-throw.js";
+import * as lightningCall from "../src/fx/moves/lightning-call.js";
+import * as meteorCall from "../src/fx/moves/meteor-call.js";
+import * as pistolShots from "../src/fx/moves/pistol-shots.js";
+import * as rocketLauncher from "../src/fx/moves/rocket-launcher.js";
+import * as swordCombo from "../src/fx/moves/sword-combo.js";
+import * as earthSpike from "../src/fx/nature/earth-spike.js";
+import * as spellCharge from "../src/fx/arcane/spell-charge.js";
+import * as magicCircle from "../src/fx/arcane/magic-circle-cast.js";
+import * as fireball from "../src/fx/fire/fireball.js";
+import * as meteor from "../src/fx/fire/meteor.js";
+import * as smallBoom from "../src/fx/explosions/small-explosion.js";
+import * as iceLance from "../src/fx/ice/ice-lance.js";
+import * as snowBurst from "../src/fx/ice/snowflake-burst.js";
+import * as smite from "../src/fx/holy/smite.js";
+import * as lightningStrike from "../src/fx/lightning/lightning-strike.js";
+import * as rocket from "../src/fx/projectiles/rocket.js";
+import * as bulletTracer from "../src/fx/projectiles/bullet-tracer.js";
+import * as muzzlePistol from "../src/fx/projectiles/muzzle-pistol.js";
+import * as hitSpark from "../src/fx/impacts/hit-spark.js";
+import * as slimeCritter from "../src/fx/critters/slime.js";
+
+const VW = 640, VH = 360;
+const GROUND = 292;
+const FLOOR_L = 48, FLOOR_R = VW - 48;
+const MOVE_SPD = 96;
+const DUMMY_X = 460;
+
+const $ = (s, r = document) => r.querySelector(s);
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+
+const canvas = $("#game");
+const ctx = canvas.getContext("2d");
+canvas.width = VW;
+canvas.height = VH;
+const frame = createFrame(VW, VH);
+const img = ctx.createImageData(VW, VH);
+
+const keys = new Set();
+
+const WALK = [
+  [0, { ...READY, weapon: "sword", sa: -0.4, ffx: 10, ffy: -3, fbx: -8, fby: -5, toeB: true, lean: 2 }],
+  [0.12, { ...READY, weapon: "sword", sa: -0.35, ffx: 2, ffy: -6, fbx: 2, fby: -4, lean: 3, crouch: 2 }],
+  [0.24, { ...READY, weapon: "sword", sa: -0.4, ffx: -8, ffy: -4, toeF: true, fbx: 10, fby: -3, lean: 2 }],
+  [0.36, { ...READY, weapon: "sword", sa: -0.35, ffx: 1, ffy: -4, fbx: 1, fby: -6, lean: 2, crouch: 1 }],
+  [0.48, { ...READY, weapon: "sword", sa: -0.4, ffx: 10, ffy: -3, fbx: -8, fby: -5, toeB: true, lean: 2 }],
+];
+const IDLE = { ...READY, weapon: "sword", sa: -0.55, fx: 10, fy: -20, bx: 7, by: -18, ffx: 6, fbx: -6 };
+
+/** @type {'title'|'skills'|'play'|'pause'|'over'} */
+let mode = "title";
+/** @type {'train'|'boss'} */
+let fight = "train";
+/** @type {string[]} up to 5 move ids */
+let loadout = [];
+let pendingFight = "train";
+let focusSkill = null;
+
+const state = {
+  px: 140,
+  facing: 1,
+  moving: false,
+  walkT: 0,
+  hp: 100,
+  hpMax: 100,
+  iFrames: 0,
+  attack: null,
+  shake: 0,
+  bannerT: 0,
+  time: 0,
+};
+
+/** Residual VFX that keep playing after the player unlocks. */
+const fxBag = [];
+/** Homing projectiles (fireball etc). */
+const shots = [];
+
+/** Training dummy (pixelfx straw Target). */
+let dummy = new Target(0, 7);
+const train = {
+  x: DUMMY_X,
+  hits: 0,
+};
+
+/** Boss is the critter itself — one slime, no adds. */
+const boss = {
+  x: 480,
+  facing: -1,
+  hp: 200,
+  hpMax: 200,
+  phase: "idle",
+  t: 0,
+  hitFlash: 0,
+  hitCd: 0,
+  name: "史莱姆",
+  fx: null,
+};
+
+function makeBossFx() {
+  return createFx(slimeCritter, {
+    x: boss.x,
+    y: GROUND,
+    flip: true,
+    seed: (Math.random() * 1e6) | 0,
+    hop: 28,
+  });
+}
+
+// lock = when the player can cancel / chain (NOT gallery meta.duration)
+// projectile: flies in facing dir, boom only on contact
+// groundTarget: strike FX at foe feet
+const MOVES = {
+  slash: { mod: swordSlash, reach: 70, dmg: 14, speed: 1.2, lock: 0.28, push: 2.2, straw: 14 },
+  dash: { mod: dashStrike, reach: 140, dmg: 28, speed: 1.1, lock: 0.48, push: 3.4, straw: 28 },
+  combo: { mod: swordCombo, reach: 95, dmg: 12, speed: 1.15, lock: 1.55, push: 2.4, straw: 16, multiHit: true },
+  pound: { mod: groundPound, reach: 110, dmg: 30, speed: 1.1, lock: 0.95, push: 3.2, straw: 28 },
+  fire: {
+    mod: fireballThrow,
+    projectile: true,
+    throwAt: 0.58,
+    galleryThrow: 0.95,
+    lock: 0.72,
+    dmg: 22,
+    speed: 1.55,
+    ballSpd: 460,
+    shotFx: fireball,
+    shotY: -22,
+    boomFx: smallBoom,
+    boomOpts: { size: 0.55 },
+    chargePal: PAL.fire,
+    push: 1.6,
+    straw: 10,
+  },
+  ice: {
+    mod: iceLanceThrow,
+    projectile: true,
+    throwAt: 0.5,
+    galleryThrow: 0.8,
+    lock: 0.68,
+    dmg: 24,
+    speed: 1.5,
+    ballSpd: 520,
+    shotFx: iceLance,
+    shotY: -24,
+    muzzleX: 30,
+    boomFx: snowBurst,
+    boomY: -26,
+    boomLife: 1.4,
+    chargePal: PAL.ice,
+    push: 2.2,
+    straw: 12,
+  },
+  rocket: {
+    mod: rocketLauncher,
+    projectile: true,
+    throwAt: 0.48,
+    galleryThrow: 0.6,
+    lock: 0.7,
+    dmg: 36,
+    speed: 1.35,
+    ballSpd: 380,
+    shotFx: rocket,
+    shotY: -21,
+    muzzleX: 34,
+    boomFx: smallBoom,
+    boomOpts: { size: 0.85 },
+    push: 3.6,
+    straw: 36,
+  },
+  pistol: {
+    mod: pistolShots,
+    projectile: true,
+    multiShot: true,
+    shotTimes: [0.14, 0.42, 0.7],
+    lock: 0.95,
+    dmg: 10,
+    speed: 1.25,
+    ballSpd: 900,
+    shotFx: bulletTracer,
+    shotY: -32,
+    muzzleX: 28,
+    muzzleFx: muzzlePistol,
+    boomFx: hitSpark,
+    boomY: -30,
+    boomOpts: { height: 28 },
+    boomLife: 0.55,
+    hitR: 14,
+    push: 1.4,
+    straw: 8,
+  },
+  stomp: {
+    mod: earthStomp,
+    groundTarget: true,
+    strikeAt: 0.06,
+    hitAt: 0.06,
+    strikeFx: earthSpike,
+    strikeOpts: { height: 62 },
+    strikeLife: 3.2,
+    dmg: 26,
+    speed: 1.05,
+    lock: 0.68,
+    push: 2.8,
+    straw: 22,
+  },
+  holy: {
+    mod: holySmite,
+    groundTarget: true,
+    // smite telegraphs from t=0, impact ~0.54
+    strikeAt: 0,
+    hitAt: 0.54,
+    strikeFx: smite,
+    strikeLife: 2.6,
+    dmg: 28,
+    speed: 1.2,
+    lock: 0.8,
+    push: 2.6,
+    straw: 22,
+  },
+  lightning: {
+    mod: lightningCall,
+    groundTarget: true,
+    strikeAt: 0,
+    hitAt: 0.76,
+    strikeFx: lightningStrike,
+    strikeLife: 2.8,
+    dmg: 30,
+    speed: 1.15,
+    lock: 1.05,
+    push: 2.8,
+    straw: 24,
+  },
+  meteor: {
+    mod: meteorCall,
+    groundTarget: true,
+    // meteor.js hits at 0.62 after spawn
+    strikeAt: 1.43,
+    hitAt: 2.05,
+    strikeFx: meteor,
+    strikeLife: 4.5,
+    castFx: magicCircle,
+    dmg: 42,
+    speed: 1.15,
+    lock: 2.25,
+    push: 3.8,
+    straw: 40,
+  },
+};
+
+/** Catalog for the picker (icons + copy). */
+const SKILL_INFO = {
+  fire: { name: "火球", desc: "蓄力抛出火球，朝你面向直线飞行，碰敌才炸。", accent: "#ff8a2a", iconT: 1.15 },
+  ice: { name: "冰矛", desc: "凝聚冰矛掷出，命中后炸开霜花。", accent: "#7ec8ff", iconT: 0.95 },
+  rocket: { name: "火箭", desc: "单膝开炮，火箭按朝向飞，撞上爆炸。", accent: "#ff5a3a", iconT: 0.9 },
+  pistol: { name: "手枪", desc: "三连发点射，朝面向打出曳光弹。", accent: "#ffe27a", iconT: 0.42 },
+  pound: { name: "砸地", desc: "高高跳起砸落，冲击波掀飞近敌。", accent: "#c49bff", iconT: 0.7 },
+  holy: { name: "圣光", desc: "光柱落在敌人脚下，砸出圣洁冲击。", accent: "#fff4c8", iconT: 0.55 },
+  lightning: { name: "雷击", desc: "召雷劈向敌人脚下，连环余震。", accent: "#9ad0ff", iconT: 0.8 },
+  meteor: { name: "陨石", desc: "咏唱后陨石砸向敌人落点，超大伤害。", accent: "#ff6a3c", iconT: 2.05 },
+  combo: { name: "连斩", desc: "三连剑技前压，最后一击 cleave。", accent: "#ffd0e8", iconT: 1.2 },
+  stomp: { name: "地刺", desc: "踏地震碎地面，尖刺从敌人脚下顶出。", accent: "#c4a882", iconT: 0.2 },
+  slash: { name: "挥剑", desc: "快速近战斩击，好衔接。", accent: "#d8dde8", iconT: 0.08 },
+  dash: { name: "突进", desc: "短距突进斩，拉开或贴脸都能用。", accent: "#a8e0ff", iconT: 0.22 },
+};
+
+const PICKABLE = Object.keys(SKILL_INFO).filter((id) => MOVES[id]);
+const DEFAULT_LOADOUT = ["fire", "ice", "combo", "holy", "lightning"];
+const LOADOUT_MAX = 5;
+
+const iconCache = new Map();
+function skillIcon(id) {
+  if (iconCache.has(id)) return iconCache.get(id);
+  const info = SKILL_INFO[id];
+  const mod = MOVES[id]?.mod;
+  const canvas = renderSkillIcon(mod, info?.iconT ?? 0.4, id.length * 17 + 3);
+  iconCache.set(id, canvas);
+  return canvas;
+}
+
+function showBanner(text, life = 1.2) {
+  const el = $("#banner");
+  el.hidden = false;
+  el.textContent = text;
+  state.bannerT = life;
+}
+
+function syncHud() {
+  $("#hp").style.transform = `scaleX(${clamp(state.hp / state.hpMax, 0, 1)})`;
+  if (fight === "train") {
+    $("#boss-name").textContent = `木人 · 命中 ${train.hits}`;
+    // training: keep bar full as a “practice” cue
+    $("#boss-hp").style.transform = "scaleX(1)";
+  } else {
+    $("#boss-name").textContent = boss.name;
+    $("#boss-hp").style.transform = `scaleX(${clamp(boss.hp / boss.hpMax, 0, 1)})`;
+  }
+}
+
+function resetRun(kind) {
+  fight = kind;
+  state.px = 140;
+  state.facing = 1;
+  state.moving = false;
+  state.walkT = 0;
+  state.hp = state.hpMax;
+  state.iFrames = 0;
+  state.attack = null;
+  state.shake = 0;
+  state.time = 0;
+  fxBag.length = 0;
+  shots.length = 0;
+  dummy = new Target(0, 7 + ((Math.random() * 90) | 0));
+  train.x = DUMMY_X;
+  train.hits = 0;
+  boss.x = 480;
+  boss.facing = -1;
+  boss.hp = boss.hpMax;
+  boss.phase = "idle";
+  boss.t = 0;
+  boss.hitFlash = 0;
+  boss.hitCd = 0;
+  boss.fx = makeBossFx();
+  syncHud();
+}
+
+function hidePanels() {
+  $("#title").hidden = true;
+  $("#skills").hidden = true;
+  $("#pause").hidden = true;
+  $("#over").hidden = true;
+}
+
+function openSkillPicker(kind) {
+  pendingFight = kind;
+  mode = "skills";
+  hidePanels();
+  $("#skills").hidden = false;
+  $("#hud").hidden = true;
+  $("#dock").hidden = true;
+  if (!loadout.length) loadout = DEFAULT_LOADOUT.slice();
+  buildSkillGrid();
+  syncLoadoutUI();
+  const focus = loadout[0] || PICKABLE[0];
+  setFocusSkill(focus);
+}
+
+function begin(kind) {
+  if (loadout.length !== LOADOUT_MAX) {
+    openSkillPicker(kind);
+    return;
+  }
+  mode = "play";
+  hidePanels();
+  $("#hud").hidden = false;
+  $("#dock").hidden = false;
+  resetRun(kind);
+  syncDock();
+  syncHint();
+  showBanner(kind === "train" ? "训练场" : "Boss 战", 0.95);
+}
+
+function syncHint() {
+  const names = loadout.map((id, i) => `${i + 1}${SKILL_INFO[id]?.name ?? id}`).join(" ");
+  $("#hint").textContent = `A/D 移动 · ${names} · Esc 暂停`;
+}
+
+function pauseGame() {
+  if (mode !== "play") return;
+  mode = "pause";
+  $("#pause").hidden = false;
+}
+
+function resumeGame() {
+  if (mode !== "pause") return;
+  mode = "play";
+  $("#pause").hidden = true;
+}
+
+function quitToTitle() {
+  mode = "title";
+  state.attack = null;
+  fxBag.length = 0;
+  shots.length = 0;
+  boss.fx = null;
+  preview?.clear();
+  hidePanels();
+  $("#hud").hidden = true;
+  $("#dock").hidden = true;
+  $("#title").hidden = false;
+  $("#banner").hidden = true;
+}
+
+let preview = null;
+
+function setFocusSkill(id) {
+  focusSkill = id;
+  const info = SKILL_INFO[id];
+  const mod = MOVES[id]?.mod;
+  $("#preview-name").textContent = info?.name ?? id;
+  $("#preview-desc").textContent = info?.desc ?? "";
+  if (preview && mod) preview.show(mod, id.length * 13 + 5);
+  for (const btn of document.querySelectorAll(".skill-card")) {
+    btn.classList.toggle("is-focus", btn.dataset.id === id);
+  }
+}
+
+function toggleLoadout(id) {
+  const i = loadout.indexOf(id);
+  if (i >= 0) loadout.splice(i, 1);
+  else if (loadout.length < LOADOUT_MAX) loadout.push(id);
+  else {
+    showBanner("编队已满 5 个", 0.8);
+    return;
+  }
+  syncLoadoutUI();
+  buildSkillGrid();
+}
+
+function syncLoadoutUI() {
+  $("#pick-count").textContent = String(loadout.length);
+  const go = $("#skills-go");
+  go.disabled = loadout.length !== LOADOUT_MAX;
+  const slots = $("#loadout-slots");
+  slots.innerHTML = "";
+  for (let i = 0; i < LOADOUT_MAX; i++) {
+    const id = loadout[i];
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "slot" + (id ? " is-filled" : "");
+    btn.dataset.index = String(i);
+    if (id) {
+      const info = SKILL_INFO[id];
+      btn.style.setProperty("--card-accent", info.accent);
+      btn.append(cloneIcon(skillIcon(id)));
+      const key = document.createElement("span");
+      key.className = "key";
+      key.textContent = `键 ${i + 1}`;
+      const name = document.createElement("span");
+      name.className = "name";
+      name.textContent = info.name;
+      btn.append(key, name);
+      btn.title = "点击卸下";
+      btn.addEventListener("click", () => {
+        loadout.splice(i, 1);
+        syncLoadoutUI();
+        buildSkillGrid();
+      });
+    } else {
+      btn.textContent = `空位 ${i + 1}`;
+      btn.disabled = true;
+    }
+    slots.append(btn);
+  }
+}
+
+function buildSkillGrid() {
+  const grid = $("#skills-grid");
+  grid.innerHTML = "";
+  for (const id of PICKABLE) {
+    const info = SKILL_INFO[id];
+    const picked = loadout.indexOf(id);
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "skill-card"
+      + (picked >= 0 ? " is-picked" : "")
+      + (focusSkill === id ? " is-focus" : "");
+    btn.dataset.id = id;
+    btn.style.setProperty("--card-accent", info.accent);
+    btn.append(cloneIcon(skillIcon(id)));
+    const em = document.createElement("em");
+    em.textContent = info.name;
+    btn.append(em);
+    if (picked >= 0) {
+      const badge = document.createElement("span");
+      badge.className = "badge";
+      badge.textContent = String(picked + 1);
+      btn.append(badge);
+    }
+    btn.addEventListener("click", () => {
+      toggleLoadout(id);
+      setFocusSkill(id);
+    });
+    grid.append(btn);
+  }
+}
+
+function syncDock() {
+  const dock = $("#dock");
+  dock.innerHTML = "";
+  loadout.forEach((id, i) => {
+    const info = SKILL_INFO[id];
+    const item = document.createElement("div");
+    item.className = "dock-item";
+    item.style.setProperty("--card-accent", info.accent);
+    item.append(cloneIcon(skillIcon(id)));
+    const span = document.createElement("span");
+    span.textContent = `${i + 1} ${info.name}`;
+    item.append(span);
+    dock.append(item);
+  });
+}
+
+function endFight(win) {
+  if (fight === "train") return; // training never ends by KO
+  mode = "over";
+  state.attack = null;
+  $("#over").hidden = false;
+  $("#over-title").textContent = win ? "胜利" : "战败";
+  $("#over-sub").textContent = win ? "Boss 倒下了" : "下次看准时机再出手";
+}
+
+function parkFx(fx, x, y, flip, life = 2.2) {
+  if (!fx) return;
+  fxBag.push({ fx, x, y, flip, life });
+}
+
+function releaseAttack() {
+  const atk = state.attack;
+  if (!atk) return;
+  if (atk.kind === "dash") state.px = clamp(attackFeetX(atk), FLOOR_L, FLOOR_R);
+  else state.px = clamp(attackFeetX(atk), FLOOR_L, FLOOR_R);
+  if (atk.fx) parkFx(atk.fx, atk.originX, GROUND, atk.flip, 2.4);
+  if (atk.charge) {
+    atk.charge.stop();
+    parkFx(atk.charge, atk.originX, GROUND, atk.flip, 0.45);
+  }
+  state.attack = null;
+}
+
+function spawnProjectile(atk) {
+  const face = atk.flip ? -1 : 1;
+  const c = atk.conf;
+  const x = attackFeetX(atk) + face * (c.muzzleX ?? 26);
+  const y = GROUND + (c.shotY ?? -22);
+  const seed = (Math.random() * 1e6) | 0;
+  if (c.muzzleFx) {
+    parkFx(
+      createFx(c.muzzleFx, { x, y: GROUND, flip: face < 0, seed, height: -(c.shotY ?? -22) }),
+      x,
+      GROUND,
+      face < 0,
+      0.35,
+    );
+  }
+  shots.push({
+    x,
+    y,
+    spd: c.ballSpd || 420,
+    face,
+    conf: c,
+    fx: createFx(c.shotFx, {
+      x,
+      y,
+      flip: face < 0,
+      seed: seed + 1,
+      radius: 5,
+      ...(c.shotOpts || {}),
+    }),
+    boomFx: c.boomFx || smallBoom,
+    boomOpts: c.boomOpts || {},
+    boomY: c.boomY ?? 0,
+    boomLife: c.boomLife ?? 1.1,
+    hitR: c.hitR ?? 18,
+    age: 0,
+  });
+}
+
+function spawnGroundStrike(atk) {
+  const tx = foeX();
+  const c = atk.conf;
+  const seed = (Math.random() * 1e6) | 0;
+  atk.strikeX = tx;
+  parkFx(
+    createFx(c.strikeFx, {
+      x: tx,
+      y: GROUND,
+      seed,
+      ...(c.strikeOpts || {}),
+    }),
+    tx,
+    GROUND,
+    false,
+    c.strikeLife ?? 3,
+  );
+}
+
+function applyGroundHit(atk) {
+  const tx = atk.strikeX ?? foeX();
+  const dir = Math.sign(tx - atk.originX) || (atk.flip ? -1 : 1);
+  tryHitFoe(atk.conf, { ignoreReach: true, dir, fromX: tx, shake: 2.6 });
+  state.shake = Math.max(state.shake, 2.6);
+}
+
+function startAttack(kind) {
+  if (mode !== "play") return;
+  if (state.attack) {
+    if (state.attack.t < (state.attack.lock ?? state.attack.span.to)) return;
+    releaseAttack();
+  }
+  const conf = MOVES[kind];
+  if (!conf) return;
+
+  // aim = current facing only — never snap toward the foe
+  const flip = state.facing < 0;
+  const mod = conf.mod;
+  const span = actSpan(mod);
+  const lock = conf.lock ?? Math.min(span.to, 0.55);
+  const seed = (Math.random() * 1e6) | 0;
+
+  if (conf.projectile) {
+    const throwAt = conf.multiShot ? (conf.shotTimes?.[0] ?? 0.14) : (conf.throwAt ?? 0.58);
+    const galleryThrow = conf.galleryThrow ?? throwAt;
+    state.attack = {
+      kind,
+      conf,
+      mod,
+      flip,
+      originX: state.px,
+      t: conf.multiShot ? span.from : 0,
+      span,
+      lock,
+      projectile: true,
+      throwAt,
+      galleryThrow,
+      poseScale: galleryThrow / Math.max(0.01, throwAt),
+      shot: false,
+      shotsFired: 0,
+      fx: null,
+      charge: conf.chargePal
+        ? createFx(spellCharge, {
+          x: state.px,
+          y: GROUND,
+          flip,
+          seed,
+          palette: conf.chargePal,
+        })
+        : null,
+      hits: [],
+      nh: 0,
+    };
+    return;
+  }
+
+  if (conf.groundTarget) {
+    state.attack = {
+      kind,
+      conf,
+      mod,
+      flip,
+      originX: state.px,
+      t: span.from,
+      span,
+      lock,
+      groundTarget: true,
+      strikeAt: conf.strikeAt ?? 0.06,
+      hitAt: conf.hitAt ?? conf.strikeAt ?? 0.06,
+      spiked: false,
+      groundHit: false,
+      strikeX: null,
+      fx: null,
+      charge: conf.castFx
+        ? createFx(conf.castFx, { x: state.px, y: GROUND, flip, seed })
+        : null,
+      hits: [],
+      nh: 0,
+    };
+    return;
+  }
+
+  state.attack = {
+    kind,
+    conf,
+    mod,
+    flip,
+    originX: state.px,
+    t: span.from,
+    span,
+    lock,
+    projectile: false,
+    fx: createFx(mod, { x: state.px, y: GROUND, flip, seed }),
+    charge: null,
+    hits: (mod.act?.hits ?? []).map((h) => ({ ...h })).sort((a, b) => a.t - b.t),
+    nh: 0,
+  };
+}
+
+function attackPoseT(atk) {
+  if (atk.projectile && atk.poseScale && !atk.conf.multiShot) {
+    // compress cast into throwAt; never enter gallery flinch/linger poses
+    return Math.min(atk.t * atk.poseScale, atk.galleryThrow ?? atk.throwAt);
+  }
+  return atk.t;
+}
+
+function attackFeetX(atk) {
+  const pose = atk.mod.act?.poses ? poseAt(atk.mod.act.poses, attackPoseT(atk)) : null;
+  const ox = Math.round(pose?.x ?? 0);
+  return atk.originX + (atk.flip ? -ox : ox);
+}
+
+function foeX() {
+  return fight === "train" ? train.x : boss.x;
+}
+
+function tryHitFoe(conf, opts = {}) {
+  const dir = opts.dir ?? state.facing;
+  const fromX = opts.fromX ?? (state.attack ? attackFeetX(state.attack) : state.px);
+  const dx = foeX() - fromX;
+  if (!opts.ignoreReach) {
+    if (dx * dir < -8) return false;
+    if (Math.abs(dx) > (conf.reach ?? 80)) return false;
+  }
+
+  if (fight === "train") {
+    train.hits += 1;
+    dummy.hit({
+      push: conf.push ?? 2,
+      straw: conf.straw ?? 12,
+      flash: 0.08,
+      y: -26,
+    });
+    state.shake = Math.max(state.shake, opts.shake ?? 1.4);
+    syncHud();
+    return true;
+  }
+
+  if (boss.hp <= 0 || boss.phase === "dead") return false;
+  boss.hp = Math.max(0, boss.hp - conf.dmg);
+  boss.hitFlash = 0.18;
+  boss.x = clamp(boss.x + dir * 12, FLOOR_L + 40, FLOOR_R);
+  state.shake = Math.max(state.shake, opts.shake ?? 2.2);
+  syncHud();
+  if (boss.hp <= 0) {
+    boss.phase = "dead";
+    boss.t = 0;
+    showBanner("击破", 1.4);
+    setTimeout(() => { if (mode === "play") endFight(true); }, 900);
+  }
+  return true;
+}
+
+function updateFxBag(dt) {
+  for (let i = fxBag.length - 1; i >= 0; i--) {
+    const bag = fxBag[i];
+    bag.life -= dt;
+    bag.fx.options.x = bag.x;
+    bag.fx.options.y = bag.y;
+    bag.fx.options.flip = bag.flip;
+    bag.fx.update(dt);
+    if (bag.life <= 0 || bag.fx.done()) fxBag.splice(i, 1);
+  }
+}
+
+function updateShots(dt) {
+  for (let i = shots.length - 1; i >= 0; i--) {
+    const s = shots[i];
+    s.age += dt;
+    const prev = s.x;
+    s.x += s.face * s.spd * dt;
+    s.fx.options.x = s.x;
+    s.fx.options.y = s.y;
+    s.fx.options.flip = s.face < 0;
+    s.fx.update(dt);
+
+    // explode only on contact (crossed or overlapping the foe)
+    const tx = foeX();
+    const hitR = s.hitR ?? 18;
+    const hit =
+      Math.abs(tx - s.x) < hitR ||
+      (Math.sign(tx - prev) !== 0 && Math.sign(tx - prev) !== Math.sign(tx - s.x));
+    if (hit) {
+      tryHitFoe(s.conf, { ignoreReach: true, dir: s.face, fromX: s.x, shake: 2.0 });
+      const by = GROUND + (s.boomY ?? 0);
+      parkFx(
+        createFx(s.boomFx, {
+          x: tx,
+          y: by,
+          seed: (Math.random() * 1e6) | 0,
+          ...(s.boomOpts || {}),
+        }),
+        tx,
+        by,
+        false,
+        s.boomLife ?? 1.1,
+      );
+      shots.splice(i, 1);
+      continue;
+    }
+    // missed / off-screen: fade out, no boom
+    if (s.x < -80 || s.x > VW + 80 || s.age > 4) shots.splice(i, 1);
+  }
+}
+
+function hurtPlayer(dmg) {
+  if (fight === "train") return; // dummy never hurts you
+  if (state.iFrames > 0 || mode !== "play") return;
+  state.hp = Math.max(0, state.hp - dmg);
+  state.iFrames = 0.7;
+  state.shake = Math.max(state.shake, 2.8);
+  const dir = Math.sign(state.px - boss.x) || -state.facing;
+  state.px = clamp(state.px + dir * 18, FLOOR_L, FLOOR_R);
+  syncHud();
+  if (state.hp <= 0) {
+    showBanner("倒下", 1.2);
+    setTimeout(() => { if (mode === "play") endFight(false); }, 800);
+  }
+}
+
+function updateBoss(dt) {
+  if (fight !== "boss") return;
+  if (boss.hitFlash > 0) boss.hitFlash -= dt;
+  if (boss.hitCd > 0) boss.hitCd -= dt;
+  boss.t += dt;
+
+  if (boss.fx) {
+    boss.fx.options.x = boss.x;
+    boss.fx.options.y = GROUND;
+    boss.fx.options.flip = boss.facing < 0;
+    boss.fx.update(dt);
+  }
+
+  if (boss.phase === "dead") return;
+
+  const dx = state.px - boss.x;
+  boss.facing = dx >= 0 ? 1 : -1;
+  const dist = Math.abs(dx);
+
+  if (boss.phase === "idle") {
+    if (dist > 54) boss.x = clamp(boss.x + boss.facing * 46 * dt, FLOOR_L + 30, FLOOR_R - 30);
+    else if (boss.t > 0.7) {
+      boss.phase = "wind";
+      boss.t = 0;
+    }
+  } else if (boss.phase === "wind") {
+    // squash telegraph — slime holds then lunges
+    if (boss.t >= 0.4) {
+      boss.phase = "lunge";
+      boss.t = 0;
+    }
+  } else if (boss.phase === "lunge") {
+    boss.x = clamp(boss.x + boss.facing * 160 * dt, FLOOR_L + 30, FLOOR_R - 30);
+    if (boss.hitCd <= 0 && dist < 36) {
+      hurtPlayer(14);
+      boss.hitCd = 0.7;
+    }
+    if (boss.t >= 0.38) {
+      boss.phase = "recover";
+      boss.t = 0;
+    }
+  } else if (boss.phase === "recover") {
+    if (boss.t >= 0.65) {
+      boss.phase = "idle";
+      boss.t = 0;
+    }
+  }
+
+  // body bump while idle
+  if (boss.phase === "idle" && boss.hitCd <= 0 && dist < 28) {
+    hurtPlayer(10);
+    boss.hitCd = 0.9;
+  }
+}
+
+function readMove() {
+  let mx = 0;
+  if (keys.has("KeyA") || keys.has("ArrowLeft")) mx -= 1;
+  if (keys.has("KeyD") || keys.has("ArrowRight")) mx += 1;
+  return mx;
+}
+
+function update(dt) {
+  if (state.bannerT > 0) {
+    state.bannerT -= dt;
+    if (state.bannerT <= 0) $("#banner").hidden = true;
+  }
+  if (mode === "pause" || mode === "title" || mode === "skills") return;
+  if (mode === "over") return;
+
+  state.time += dt;
+  if (state.iFrames > 0) state.iFrames -= dt;
+  if (state.shake > 0) state.shake = Math.max(0, state.shake - dt * 10);
+
+  if (fight === "train") dummy.step(dt);
+
+  if (state.attack) {
+    const atk = state.attack;
+    const spd = atk.conf.speed || 1;
+    const t0 = atk.t;
+    atk.t += dt * spd;
+    const step = t0 < 0 ? atk.t : dt * spd;
+    if (atk.fx && atk.t >= 0) atk.fx.update(step);
+    if (atk.charge && atk.t >= 0) atk.charge.update(step);
+
+    if (atk.projectile) {
+      if (atk.conf.multiShot) {
+        const times = atk.conf.shotTimes || [];
+        while (atk.shotsFired < times.length && atk.t >= times[atk.shotsFired]) {
+          spawnProjectile(atk);
+          atk.shotsFired++;
+        }
+      } else if (!atk.shot && atk.t >= atk.throwAt) {
+        spawnProjectile(atk);
+        atk.shot = true;
+        if (atk.charge) {
+          atk.charge.stop();
+          parkFx(atk.charge, atk.originX, GROUND, atk.flip, 0.35);
+          atk.charge = null;
+        }
+      }
+    }
+
+    if (atk.groundTarget) {
+      if (!atk.spiked && atk.t >= atk.strikeAt) {
+        spawnGroundStrike(atk);
+        atk.spiked = true;
+      }
+      if (!atk.groundHit && atk.t >= atk.hitAt) {
+        applyGroundHit(atk);
+        atk.groundHit = true;
+        if (atk.charge) {
+          atk.charge.stop();
+          parkFx(atk.charge, atk.originX, GROUND, atk.flip, 0.5);
+          atk.charge = null;
+        }
+      }
+    }
+
+    const tt = atk.t;
+    for (; atk.nh < atk.hits.length && atk.hits[atk.nh].t <= tt; atk.nh++) {
+      const h = atk.hits[atk.nh];
+      if (h.target === false) {
+        if (h.amp) state.shake = Math.max(state.shake, h.amp * 0.45);
+        continue;
+      }
+      tryHitFoe({
+        ...atk.conf,
+        push: h.push ?? atk.conf.push,
+        straw: h.straw ?? atk.conf.straw,
+        dmg: atk.conf.multiHit ? atk.conf.dmg : atk.conf.dmg,
+      });
+    }
+
+    // unlock as soon as lock time is hit — gallery linger stays in fxBag
+    if (atk.t >= (atk.lock ?? atk.span.to)) {
+      releaseAttack();
+    }
+  } else {
+    const mx = readMove();
+    state.moving = mx !== 0;
+    if (state.moving) {
+      state.facing = mx > 0 ? 1 : -1;
+      state.px = clamp(state.px + mx * MOVE_SPD * dt, FLOOR_L, FLOOR_R);
+      state.walkT += dt;
+    }
+  }
+
+  updateShots(dt);
+  updateFxBag(dt);
+  updateBoss(dt);
+}
+
+function paintPose(f, x, y, flip, pose, flash = false) {
+  const r = posed(pose);
+  const BX = Math.round(x), BY = Math.round(y);
+  for (let i = 0; i < r.n; i++) {
+    const px = flip ? BX - r.xs[i] - 1 : BX + r.xs[i];
+    const py = BY + r.ys[i];
+    if (px < 0 || py < 0 || px >= f.w || py >= f.h) continue;
+    f.color[py * f.w + px] = flash ? 0xffffffff : r.color[i];
+  }
+}
+
+function drawGround(f) {
+  for (let y = 0; y < VH; y++) {
+    for (let x = 0; x < VW; x++) {
+      const gy = y + ((x >> 4) & 1);
+      const brick = ((x >> 4) ^ (gy >> 3)) & 1;
+      let c = brick ? 0xff2a2434 : 0xff221c2a;
+      if (y > GROUND) c = ((x + y) & 7) === 0 ? 0xff1a1420 : 0xff141018;
+      else if (y > GROUND - 3) c = 0xff3a3248;
+      f.color[y * VW + x] = c;
+    }
+  }
+  for (let x = FLOOR_L - 20; x < FLOOR_R + 20; x++) {
+    if (x < 0 || x >= VW) continue;
+    f.light[(GROUND + 1) * VW + x] = 0xff182038;
+  }
+}
+
+function drawShadow(f, x, y, w = 12) {
+  const sy = y | 0;
+  if (sy < 0 || sy >= VH) return;
+  for (let dx = -w; dx <= w; dx++) {
+    const px = (x + dx) | 0;
+    if (px < 0 || px >= VW) continue;
+    const a = Math.max(40, 120 - Math.abs(dx) * 6);
+    const i = sy * VW + px;
+    const d = f.color[i];
+    f.color[i] = ((Math.max(d >>> 24, a)) << 24) | (d & 0xffffff);
+  }
+}
+
+function drawDummy(f) {
+  drawShadow(f, train.x, GROUND + 1, 12);
+  dummy.draw(f.color, VW, VH, train.x, GROUND, false);
+  dummy.drawStraw(f.color, VW, VH, train.x, GROUND, false);
+}
+
+function drawBossBody(f) {
+  if (!boss.fx) return;
+  if (boss.phase === "dead" && boss.t > 1.2 && ((boss.t * 10) | 0) % 2 === 0) return;
+  if (boss.hitFlash > 0 && ((boss.hitFlash * 28) | 0) % 2 === 0) return;
+  drawShadow(f, boss.x, GROUND + 1, 16);
+  boss.fx.options.x = boss.x;
+  boss.fx.options.y = GROUND;
+  boss.fx.options.flip = boss.facing < 0;
+  boss.fx.draw(f, "back");
+  boss.fx.draw(f, "front");
+}
+
+function drawPlayer(f, playerX) {
+  const blink = state.iFrames > 0 && ((state.iFrames * 18) | 0) % 2 === 0;
+  if (blink) return;
+  drawShadow(f, playerX, GROUND + 1, 11);
+  if (state.attack) {
+    const atk = state.attack;
+    const pose = atk.mod.act?.poses ? poseAt(atk.mod.act.poses, attackPoseT(atk)) : IDLE;
+    if (atk.fx && atk.t >= 0) {
+      atk.fx.options.x = atk.originX;
+      atk.fx.options.y = GROUND;
+      atk.fx.options.flip = atk.flip;
+      atk.fx.draw(f, "back");
+    }
+    if (atk.charge && atk.t >= 0) {
+      atk.charge.options.x = atk.originX;
+      atk.charge.options.y = GROUND;
+      atk.charge.options.flip = atk.flip;
+      atk.charge.draw(f, "back");
+    }
+    paintPose(f, playerX, GROUND + Math.round(pose.y ?? 0), atk.flip, { ...pose, x: 0, y: 0 });
+    if (atk.fx && atk.t >= 0) atk.fx.draw(f, "front");
+    if (atk.charge && atk.t >= 0) atk.charge.draw(f, "front");
+  } else {
+    const flip = state.facing < 0;
+    const pose = state.moving
+      ? poseAt(WALK, state.walkT % 0.48)
+      : { ...IDLE, crouch: IDLE.crouch + (((state.time * 2.2) | 0) & 1) };
+    paintPose(f, playerX, GROUND, flip, pose);
+  }
+}
+
+function drawBag(f) {
+  for (const bag of fxBag) {
+    bag.fx.options.x = bag.x;
+    bag.fx.options.y = bag.y;
+    bag.fx.options.flip = bag.flip;
+    bag.fx.draw(f, "back");
+  }
+  for (const s of shots) {
+    s.fx.options.x = s.x;
+    s.fx.options.y = s.y;
+    s.fx.options.flip = s.face < 0;
+    s.fx.draw(f, "back");
+  }
+  for (const bag of fxBag) bag.fx.draw(f, "front");
+  for (const s of shots) s.fx.draw(f, "front");
+}
+
+function render() {
+  const f = clearFrame(frame);
+  drawGround(f);
+
+  const sh = state.shake;
+  const ox = sh ? ((Math.random() - 0.5) * sh) | 0 : 0;
+  const oy = sh ? ((Math.random() - 0.5) * sh) | 0 : 0;
+
+  const playerX = state.attack ? attackFeetX(state.attack) : state.px;
+  const otherX = foeX();
+
+  const drawFoe = () => {
+    if (fight === "train") drawDummy(f);
+    else drawBossBody(f);
+  };
+
+  if (otherX < playerX) {
+    drawFoe();
+    drawPlayer(f, playerX);
+  } else {
+    drawPlayer(f, playerX);
+    drawFoe();
+  }
+  drawBag(f);
+
+  composite(f, img.data, null);
+  if (ox || oy) ctx.clearRect(0, 0, VW, VH);
+  ctx.putImageData(img, ox, oy);
+}
+
+const SLOT_KEYS = ["Digit1", "Digit2", "Digit3", "Digit4", "Digit5"];
+
+window.addEventListener("keydown", (e) => {
+  if (!e.repeat) keys.add(e.code);
+  if (e.code === "Escape") {
+    e.preventDefault();
+    if (mode === "play") pauseGame();
+    else if (mode === "pause") resumeGame();
+    else if (mode === "skills") quitToTitle();
+    return;
+  }
+  if (["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Space"].includes(e.code)) e.preventDefault();
+  if (mode === "title" && (e.code === "Enter" || e.code === "Space")) openSkillPicker("train");
+  if (mode === "skills" && e.code === "Enter" && loadout.length === LOADOUT_MAX) {
+    begin(pendingFight);
+    return;
+  }
+  if (mode !== "play") return;
+  if (e.repeat) return;
+  const slot = SLOT_KEYS.indexOf(e.code);
+  if (slot >= 0 && loadout[slot]) {
+    e.preventDefault();
+    startAttack(loadout[slot]);
+  }
+});
+window.addEventListener("keyup", (e) => keys.delete(e.code));
+window.addEventListener("blur", () => {
+  keys.clear();
+  if (mode === "play") pauseGame();
+});
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) keys.clear();
+});
+
+$("#start-train").addEventListener("click", () => openSkillPicker("train"));
+$("#start-boss").addEventListener("click", () => openSkillPicker("boss"));
+$("#again").addEventListener("click", () => openSkillPicker(fight));
+$("#resume").addEventListener("click", resumeGame);
+$("#quit").addEventListener("click", quitToTitle);
+$("#over-quit").addEventListener("click", quitToTitle);
+$("#skills-back").addEventListener("click", quitToTitle);
+$("#skills-fill").addEventListener("click", () => {
+  loadout = DEFAULT_LOADOUT.slice();
+  syncLoadoutUI();
+  buildSkillGrid();
+  setFocusSkill(loadout[0]);
+});
+$("#skills-go").addEventListener("click", () => {
+  if (loadout.length === LOADOUT_MAX) begin(pendingFight);
+});
+
+preview = new SkillPreview($("#preview"));
+
+let last = performance.now();
+function loop(now) {
+  const dt = Math.min(0.05, (now - last) / 1000);
+  last = now;
+  if (mode === "skills") preview?.tick(dt);
+  update(dt);
+  render();
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
