@@ -6,7 +6,9 @@ import {
 import { renderSkillIcon, SkillPreview, cloneIcon } from "./skills-ui.js";
 import * as swordSlash from "../src/fx/melee/sword-slash.js";
 import * as dashStrike from "../src/fx/moves/dash-strike.js";
+import * as arrowShot from "../src/fx/moves/arrow-shot.js";
 import * as fireballThrow from "../src/fx/moves/fireball-throw.js";
+import * as arrowProj from "../src/fx/projectiles/arrow.js";
 import * as earthStomp from "../src/fx/moves/earth-stomp.js";
 import * as groundPound from "../src/fx/moves/ground-pound.js";
 import * as holySmite from "../src/fx/moves/holy-smite.js";
@@ -36,6 +38,12 @@ const VW = 640, VH = 360;
 const GROUND = 292;
 const FLOOR_L = 48, FLOOR_R = VW - 48;
 const MOVE_SPD = 96;
+const JUMP_SPD = 268;
+const GRAVITY = 820;
+const DODGE_SPD = 420;
+const DODGE_TIME = 0.22;
+const DODGE_CD = 0.55;
+const DODGE_IFRAMES = 0.28;
 const DUMMY_X = 460;
 
 const $ = (s, r = document) => r.querySelector(s);
@@ -50,26 +58,46 @@ const img = ctx.createImageData(VW, VH);
 
 const keys = new Set();
 
-const WALK = [
+const WALK_SWORD = [
   [0, { ...READY, weapon: "sword", sa: -0.4, ffx: 10, ffy: -3, fbx: -8, fby: -5, toeB: true, lean: 2 }],
   [0.12, { ...READY, weapon: "sword", sa: -0.35, ffx: 2, ffy: -6, fbx: 2, fby: -4, lean: 3, crouch: 2 }],
   [0.24, { ...READY, weapon: "sword", sa: -0.4, ffx: -8, ffy: -4, toeF: true, fbx: 10, fby: -3, lean: 2 }],
   [0.36, { ...READY, weapon: "sword", sa: -0.35, ffx: 1, ffy: -4, fbx: 1, fby: -6, lean: 2, crouch: 1 }],
   [0.48, { ...READY, weapon: "sword", sa: -0.4, ffx: 10, ffy: -3, fbx: -8, fby: -5, toeB: true, lean: 2 }],
 ];
-const IDLE = { ...READY, weapon: "sword", sa: -0.55, fx: 10, fy: -20, bx: 7, by: -18, ffx: 6, fbx: -6 };
+const WALK_BOW = [
+  [0, { ...READY, weapon: "bow", sa: -0.35, ffx: 10, ffy: -3, fbx: -8, fby: -5, toeB: true, lean: 2 }],
+  [0.12, { ...READY, weapon: "bow", sa: -0.3, ffx: 2, ffy: -6, fbx: 2, fby: -4, lean: 3, crouch: 2 }],
+  [0.24, { ...READY, weapon: "bow", sa: -0.35, ffx: -8, ffy: -4, toeF: true, fbx: 10, fby: -3, lean: 2 }],
+  [0.36, { ...READY, weapon: "bow", sa: -0.3, ffx: 1, ffy: -4, fbx: 1, fby: -6, lean: 2, crouch: 1 }],
+  [0.48, { ...READY, weapon: "bow", sa: -0.35, ffx: 10, ffy: -3, fbx: -8, fby: -5, toeB: true, lean: 2 }],
+];
+const IDLE_SWORD = { ...READY, weapon: "sword", sa: -0.55, fx: 10, fy: -20, bx: 7, by: -18, ffx: 6, fbx: -6 };
+const IDLE_BOW = { ...READY, weapon: "bow", sa: -0.4, fx: 12, fy: -20, bx: 6, by: -17, ffx: 6, fbx: -6 };
 
 /** @type {'title'|'skills'|'play'|'pause'|'over'} */
 let mode = "title";
 /** @type {'train'|'boss'} */
 let fight = "train";
+/** @type {'sword'|'archer'} */
+let heroClass = "sword";
 /** @type {string[]} up to 5 move ids */
 let loadout = [];
 let pendingFight = "train";
 let focusSkill = null;
 
+function walkCycle() {
+  return heroClass === "archer" ? WALK_BOW : WALK_SWORD;
+}
+function idlePose() {
+  const base = heroClass === "archer" ? IDLE_BOW : IDLE_SWORD;
+  return { ...base, crouch: (base.crouch ?? 0) + (((state.time * 2.2) | 0) & 1) };
+}
+
 const state = {
   px: 140,
+  py: 0, // height above ground (px up)
+  vy: 0,
   facing: 1,
   moving: false,
   walkT: 0,
@@ -77,10 +105,46 @@ const state = {
   hpMax: 100,
   iFrames: 0,
   attack: null,
+  dodgeT: 0,
+  dodgeCd: 0,
+  dodgeDir: 1,
   shake: 0,
   bannerT: 0,
   time: 0,
 };
+
+function onGround() {
+  return state.py <= 0 && state.vy <= 0;
+}
+
+function tryJump() {
+  if (mode !== "play" || !onGround()) return;
+  if (state.attack || state.dodgeT > 0) return;
+  state.vy = JUMP_SPD;
+  state.py = Math.max(state.py, 0.01);
+}
+
+function tryDodge() {
+  if (mode !== "play") return;
+  if (state.dodgeT > 0 || state.dodgeCd > 0) return;
+  const mx = readMove();
+  const dir = mx !== 0 ? mx : state.facing;
+  state.facing = dir;
+  state.dodgeDir = dir;
+  state.dodgeT = DODGE_TIME;
+  state.dodgeCd = DODGE_CD;
+  state.iFrames = Math.max(state.iFrames, DODGE_IFRAMES);
+  if (state.attack) releaseAttack();
+  // slight hop feel if grounded
+  if (onGround()) {
+    state.vy = 90;
+    state.py = 0.01;
+  }
+}
+
+function playerFeetY() {
+  return GROUND - Math.round(state.py);
+}
 
 /** Residual VFX that keep playing after the player unlocks. */
 const fxBag = [];
@@ -124,6 +188,26 @@ function makeBossFx() {
 const MOVES = {
   slash: { mod: swordSlash, reach: 70, dmg: 14, speed: 1.2, lock: 0.28, push: 2.2, straw: 14 },
   dash: { mod: dashStrike, reach: 140, dmg: 28, speed: 1.1, lock: 0.48, push: 3.4, straw: 28 },
+  arrow: {
+    mod: arrowShot,
+    projectile: true,
+    throwAt: 0.42,
+    galleryThrow: 0.56,
+    lock: 0.58,
+    dmg: 15,
+    speed: 1.45,
+    ballSpd: 640,
+    shotFx: arrowProj,
+    shotY: -28,
+    muzzleX: 28,
+    boomFx: hitSpark,
+    boomY: -28,
+    boomOpts: { height: 30 },
+    boomLife: 0.5,
+    hitR: 12,
+    push: 2.0,
+    straw: 12,
+  },
   combo: { mod: swordCombo, reach: 95, dmg: 12, speed: 1.15, lock: 1.55, push: 2.4, straw: 16, multiHit: true },
   pound: { mod: groundPound, reach: 110, dmg: 30, speed: 1.1, lock: 0.95, push: 3.2, straw: 28 },
   fire: {
@@ -258,25 +342,40 @@ const MOVES = {
   },
 };
 
-/** Catalog for the picker (icons + copy). */
+/** Element skills only in the loadout picker (no guns / melee combos). */
 const SKILL_INFO = {
   fire: { name: "火球", desc: "蓄力抛出火球，朝你面向直线飞行，碰敌才炸。", accent: "#ff8a2a", iconT: 1.15 },
   ice: { name: "冰矛", desc: "凝聚冰矛掷出，命中后炸开霜花。", accent: "#7ec8ff", iconT: 0.95 },
-  rocket: { name: "火箭", desc: "单膝开炮，火箭按朝向飞，撞上爆炸。", accent: "#ff5a3a", iconT: 0.9 },
-  pistol: { name: "手枪", desc: "三连发点射，朝面向打出曳光弹。", accent: "#ffe27a", iconT: 0.42 },
-  pound: { name: "砸地", desc: "高高跳起砸落，冲击波掀飞近敌。", accent: "#c49bff", iconT: 0.7 },
   holy: { name: "圣光", desc: "光柱落在敌人脚下，砸出圣洁冲击。", accent: "#fff4c8", iconT: 0.55 },
   lightning: { name: "雷击", desc: "召雷劈向敌人脚下，连环余震。", accent: "#9ad0ff", iconT: 0.8 },
   meteor: { name: "陨石", desc: "咏唱后陨石砸向敌人落点，超大伤害。", accent: "#ff6a3c", iconT: 2.05 },
-  combo: { name: "连斩", desc: "三连剑技前压，最后一击 cleave。", accent: "#ffd0e8", iconT: 1.2 },
   stomp: { name: "地刺", desc: "踏地震碎地面，尖刺从敌人脚下顶出。", accent: "#c4a882", iconT: 0.2 },
-  slash: { name: "挥剑", desc: "快速近战斩击，好衔接。", accent: "#d8dde8", iconT: 0.08 },
-  dash: { name: "突进", desc: "短距突进斩，拉开或贴脸都能用。", accent: "#a8e0ff", iconT: 0.22 },
 };
 
+// slash / dash / arrow are class basics (J / K), not loadout picks
 const PICKABLE = Object.keys(SKILL_INFO).filter((id) => MOVES[id]);
-const DEFAULT_LOADOUT = ["fire", "ice", "combo", "holy", "lightning"];
+const DEFAULT_LOADOUT = ["fire", "ice", "stomp", "holy", "lightning"];
 const LOADOUT_MAX = 5;
+
+function sanitizeLoadout() {
+  loadout = loadout.filter((id) => SKILL_INFO[id] && MOVES[id]).slice(0, LOADOUT_MAX);
+}
+
+function setHeroClass(next) {
+  if (next !== "sword" && next !== "archer") return;
+  heroClass = next;
+  document.querySelectorAll(".class-card").forEach((el) => {
+    el.classList.toggle("is-on", el.dataset.class === heroClass);
+  });
+  syncHint();
+}
+
+function startBasicAttack() {
+  if (state.dodgeT > 0) return;
+  if (heroClass === "archer") startAttack("arrow");
+  else startAttack("slash");
+}
+
 
 const iconCache = new Map();
 function skillIcon(id) {
@@ -310,12 +409,17 @@ function syncHud() {
 function resetRun(kind) {
   fight = kind;
   state.px = 140;
+  state.py = 0;
+  state.vy = 0;
   state.facing = 1;
   state.moving = false;
   state.walkT = 0;
   state.hp = state.hpMax;
   state.iFrames = 0;
   state.attack = null;
+  state.dodgeT = 0;
+  state.dodgeCd = 0;
+  state.dodgeDir = 1;
   state.shake = 0;
   state.time = 0;
   fxBag.length = 0;
@@ -348,6 +452,7 @@ function openSkillPicker(kind) {
   $("#skills").hidden = false;
   $("#hud").hidden = true;
   $("#dock").hidden = true;
+  sanitizeLoadout();
   if (!loadout.length) loadout = DEFAULT_LOADOUT.slice();
   buildSkillGrid();
   syncLoadoutUI();
@@ -371,8 +476,10 @@ function begin(kind) {
 }
 
 function syncHint() {
+  const basic = heroClass === "archer" ? "J射箭" : "J挥剑";
   const names = loadout.map((id, i) => `${i + 1}${SKILL_INFO[id]?.name ?? id}`).join(" ");
-  $("#hint").textContent = `A/D 移动 · ${names} · Esc 暂停`;
+  const job = heroClass === "archer" ? "弓箭手" : "剑士";
+  $("#hint").textContent = `${job} · A/D 移动 · W跳 · K闪避 · ${basic} · ${names} · Esc 暂停`;
 }
 
 function pauseGame() {
@@ -542,7 +649,7 @@ function spawnProjectile(atk) {
   const face = atk.flip ? -1 : 1;
   const c = atk.conf;
   const x = attackFeetX(atk) + face * (c.muzzleX ?? 26);
-  const y = GROUND + (c.shotY ?? -22);
+  const y = playerFeetY() + (c.shotY ?? -22);
   const seed = (Math.random() * 1e6) | 0;
   if (c.muzzleFx) {
     parkFx(
@@ -603,7 +710,7 @@ function applyGroundHit(atk) {
 }
 
 function startAttack(kind) {
-  if (mode !== "play") return;
+  if (mode !== "play" || state.dodgeT > 0) return;
   if (state.attack) {
     if (state.attack.t < (state.attack.lock ?? state.attack.span.to)) return;
     releaseAttack();
@@ -879,6 +986,52 @@ function readMove() {
   return mx;
 }
 
+function updateJump(dt) {
+  if (onGround() && state.vy <= 0) {
+    state.py = 0;
+    state.vy = 0;
+    return;
+  }
+  state.vy -= GRAVITY * dt;
+  state.py += state.vy * dt;
+  if (state.py <= 0) {
+    state.py = 0;
+    state.vy = 0;
+  }
+}
+
+function airPose() {
+  const base = heroClass === "archer" ? IDLE_BOW : IDLE_SWORD;
+  const rising = state.vy > 40;
+  return {
+    ...base,
+    crouch: rising ? -1 : 2,
+    lean: state.facing * 2,
+    ffx: 4,
+    ffy: rising ? -8 : -2,
+    fbx: -4,
+    fby: rising ? -6 : -2,
+    toeB: !rising,
+  };
+}
+
+function dodgePose() {
+  const base = heroClass === "archer" ? IDLE_BOW : IDLE_SWORD;
+  return {
+    ...base,
+    crouch: 6,
+    lean: state.dodgeDir * 5,
+    fx: state.dodgeDir * 8,
+    fy: -12,
+    bx: -state.dodgeDir * 6,
+    by: -14,
+    ffx: 10,
+    fbx: -9,
+    toeB: true,
+    ghost: 1,
+  };
+}
+
 function update(dt) {
   if (state.bannerT > 0) {
     state.bannerT -= dt;
@@ -889,9 +1042,20 @@ function update(dt) {
 
   state.time += dt;
   if (state.iFrames > 0) state.iFrames -= dt;
+  if (state.dodgeCd > 0) state.dodgeCd -= dt;
   if (state.shake > 0) state.shake = Math.max(0, state.shake - dt * 10);
 
   if (fight === "train") dummy.step(dt);
+
+  if (state.dodgeT > 0) {
+    state.dodgeT -= dt;
+    state.px = clamp(state.px + state.dodgeDir * DODGE_SPD * dt, FLOOR_L, FLOOR_R);
+    updateJump(dt);
+    updateShots(dt);
+    updateFxBag(dt);
+    updateBoss(dt);
+    return;
+  }
 
   if (state.attack) {
     const atk = state.attack;
@@ -955,16 +1119,23 @@ function update(dt) {
     if (atk.t >= (atk.lock ?? atk.span.to)) {
       releaseAttack();
     }
+    // allow air control while attacking
+    const mx = readMove();
+    if (mx && !onGround()) {
+      state.facing = mx > 0 ? 1 : -1;
+      state.px = clamp(state.px + mx * MOVE_SPD * 0.85 * dt, FLOOR_L, FLOOR_R);
+    }
   } else {
     const mx = readMove();
-    state.moving = mx !== 0;
-    if (state.moving) {
+    state.moving = mx !== 0 && onGround();
+    if (mx) {
       state.facing = mx > 0 ? 1 : -1;
       state.px = clamp(state.px + mx * MOVE_SPD * dt, FLOOR_L, FLOOR_R);
-      state.walkT += dt;
+      if (onGround()) state.walkT += dt;
     }
   }
 
+  updateJump(dt);
   updateShots(dt);
   updateFxBag(dt);
   updateBoss(dt);
@@ -1032,31 +1203,38 @@ function drawBossBody(f) {
 function drawPlayer(f, playerX) {
   const blink = state.iFrames > 0 && ((state.iFrames * 18) | 0) % 2 === 0;
   if (blink) return;
-  drawShadow(f, playerX, GROUND + 1, 11);
+  const feetY = playerFeetY();
+  const shadowW = onGround() ? 11 : Math.max(6, 11 - (state.py / 18) | 0);
+  drawShadow(f, playerX, GROUND + 1, shadowW);
   if (state.attack) {
     const atk = state.attack;
-    const pose = atk.mod.act?.poses ? poseAt(atk.mod.act.poses, attackPoseT(atk)) : IDLE;
+    const pose = atk.mod.act?.poses ? poseAt(atk.mod.act.poses, attackPoseT(atk)) : idlePose();
+    const bodyY = feetY + Math.round(pose.y ?? 0);
     if (atk.fx && atk.t >= 0) {
       atk.fx.options.x = atk.originX;
-      atk.fx.options.y = GROUND;
+      atk.fx.options.y = feetY;
       atk.fx.options.flip = atk.flip;
       atk.fx.draw(f, "back");
     }
     if (atk.charge && atk.t >= 0) {
       atk.charge.options.x = atk.originX;
-      atk.charge.options.y = GROUND;
+      atk.charge.options.y = feetY;
       atk.charge.options.flip = atk.flip;
       atk.charge.draw(f, "back");
     }
-    paintPose(f, playerX, GROUND + Math.round(pose.y ?? 0), atk.flip, { ...pose, x: 0, y: 0 });
+    paintPose(f, playerX, bodyY, atk.flip, { ...pose, x: 0, y: 0 });
     if (atk.fx && atk.t >= 0) atk.fx.draw(f, "front");
     if (atk.charge && atk.t >= 0) atk.charge.draw(f, "front");
   } else {
     const flip = state.facing < 0;
-    const pose = state.moving
-      ? poseAt(WALK, state.walkT % 0.48)
-      : { ...IDLE, crouch: IDLE.crouch + (((state.time * 2.2) | 0) & 1) };
-    paintPose(f, playerX, GROUND, flip, pose);
+    const pose = state.dodgeT > 0
+      ? dodgePose()
+      : !onGround()
+        ? airPose()
+        : state.moving
+          ? poseAt(walkCycle(), state.walkT % 0.48)
+          : idlePose();
+    paintPose(f, playerX, feetY, flip, pose);
   }
 }
 
@@ -1126,6 +1304,21 @@ window.addEventListener("keydown", (e) => {
   }
   if (mode !== "play") return;
   if (e.repeat) return;
+  if (e.code === "KeyW" || e.code === "ArrowUp") {
+    e.preventDefault();
+    tryJump();
+    return;
+  }
+  if (e.code === "KeyJ") {
+    e.preventDefault();
+    startBasicAttack();
+    return;
+  }
+  if (e.code === "KeyK") {
+    e.preventDefault();
+    tryDodge();
+    return;
+  }
   const slot = SLOT_KEYS.indexOf(e.code);
   if (slot >= 0 && loadout[slot]) {
     e.preventDefault();
@@ -1141,6 +1334,8 @@ document.addEventListener("visibilitychange", () => {
   if (document.hidden) keys.clear();
 });
 
+$("#class-sword").addEventListener("click", () => setHeroClass("sword"));
+$("#class-archer").addEventListener("click", () => setHeroClass("archer"));
 $("#start-train").addEventListener("click", () => openSkillPicker("train"));
 $("#start-boss").addEventListener("click", () => openSkillPicker("boss"));
 $("#again").addEventListener("click", () => openSkillPicker(fight));
