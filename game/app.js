@@ -18,10 +18,12 @@ import * as earthSpike from "../src/fx/nature/earth-spike.js";
 import * as quake from "../src/fx/nature/quake.js";
 import * as rootSnare from "../src/fx/nature/root-snare.js";
 import * as spellCharge from "../src/fx/arcane/spell-charge.js";
-import * as magicCircle from "../src/fx/arcane/magic-circle-cast.js";
 import * as starFall from "../src/fx/arcane/star-fall.js";
 import * as fireball from "../src/fx/fire/fireball.js";
 import * as flamePillar from "../src/fx/fire/flame-pillar.js";
+import * as fireBreath from "../src/fx/fire/fire-breath.js";
+import * as fireRing from "../src/fx/fire/fire-ring.js";
+import * as fireTornado from "../src/fx/fire/fire-tornado.js";
 import * as meteor from "../src/fx/fire/meteor.js";
 import * as smallBoom from "../src/fx/explosions/small-explosion.js";
 import * as iceLance from "../src/fx/ice/ice-lance.js";
@@ -32,6 +34,10 @@ import * as smite from "../src/fx/holy/smite.js";
 import * as holyPillar from "../src/fx/holy/holy-pillar.js";
 import * as lightningStrike from "../src/fx/lightning/lightning-strike.js";
 import * as zapHit from "../src/fx/lightning/zap-hit.js";
+import * as chainLightning from "../src/fx/lightning/chain-lightning.js";
+import * as thunderclap from "../src/fx/lightning/thunderclap.js";
+import * as ballLightning from "../src/fx/lightning/ball-lightning.js";
+import * as stormCloud from "../src/fx/lightning/storm-cloud.js";
 import * as hitSpark from "../src/fx/impacts/hit-spark.js";
 import * as slimeCritter from "../src/fx/critters/slime.js";
 
@@ -94,20 +100,24 @@ const WALK_MAGE = [
 let mode = "title";
 /** @type {'train'|'boss'} */
 let fight = "train";
-/** @type {'sword'|'archer'|'mage'} */
-let heroClass = "sword";
+/** @type {'sword'|'archer'|'mage'|'storm'} */
+let heroClass = "mage";
 /** @type {string[]} up to 5 move ids */
 let loadout = [];
 let pendingFight = "train";
 let focusSkill = null;
 
+function isMageKit(id = heroClass) {
+  return id === "mage" || id === "storm";
+}
+
 function walkCycle() {
   if (heroClass === "archer") return WALK_BOW;
-  if (heroClass === "mage") return WALK_MAGE;
+  if (isMageKit()) return WALK_MAGE;
   return WALK_SWORD;
 }
 function idlePose() {
-  const base = heroClass === "archer" ? IDLE_BOW : heroClass === "mage" ? IDLE_MAGE : IDLE_SWORD;
+  const base = heroClass === "archer" ? IDLE_BOW : isMageKit() ? IDLE_MAGE : IDLE_SWORD;
   return { ...base, crouch: (base.crouch ?? 0) + (((state.time * 2.2) | 0) & 1) };
 }
 
@@ -224,44 +234,49 @@ const MOVES = {
     push: 2.0,
     straw: 12,
   },
-  missile: {
+  // mage fire basic — tiny spark bolt (not the big fireball skill)
+  ember: {
     mod: fireballThrow,
     projectile: true,
-    throwAt: 0.4,
+    throwAt: 0.16,
     galleryThrow: 0.95,
-    lock: 0.55,
-    dmg: 16,
-    speed: 1.55,
-    ballSpd: 500,
-    shotFx: energyDisc,
-    shotY: -24,
-    muzzleX: 22,
+    lock: 0.28,
+    dmg: 9,
+    speed: 1.9,
+    ballSpd: 640,
+    shotFx: fireball,
+    shotOpts: { radius: 2.2 },
+    shotY: -20,
+    muzzleX: 18,
     boomFx: hitSpark,
-    boomY: -24,
-    boomOpts: { height: 26 },
-    boomLife: 0.5,
-    hitR: 14,
-    chargePal: PAL.arcane,
-    push: 1.8,
-    straw: 10,
+    boomY: -18,
+    boomOpts: { height: 22 },
+    boomLife: 0.4,
+    hitR: 10,
+    push: 0.8,
+    straw: 5,
   },
-  // —— shared elemental pool ——
+  // —— fire mage kit + shared FX ——
   fire: {
     mod: fireballThrow,
     projectile: true,
-    throwAt: 0.58,
+    throwAt: 0.62,
     galleryThrow: 0.95,
-    lock: 0.72,
-    dmg: 22,
-    speed: 1.55,
-    ballSpd: 460,
+    lock: 0.85,
+    dmg: 26,
+    speed: 1.35,
+    ballSpd: 380,
     shotFx: fireball,
-    shotY: -22,
+    shotOpts: { radius: 9 },
+    shotY: -26,
+    muzzleX: 28,
     boomFx: smallBoom,
-    boomOpts: { size: 0.55 },
+    boomOpts: { size: 0.9 },
+    boomLife: 1.0,
+    hitR: 22,
     chargePal: PAL.fire,
-    push: 1.6,
-    straw: 10,
+    push: 2.4,
+    straw: 16,
   },
   ice: {
     mod: iceLanceThrow,
@@ -330,6 +345,71 @@ const MOVES = {
     lock: 0.85,
     push: 2.8,
     straw: 26,
+  },
+  breath: {
+    // dragon breath: no cast — cone sprays straight from the mouth
+    mod: {
+      meta: { duration: 0.95 },
+      act: {
+        poses: [
+          [0, { ...READY, lean: 5, crouch: 2, fx: 11, fy: -20, bx: 8, by: -18, armsFront: true }],
+          [0.45, { ...READY, lean: 6, crouch: 3, fx: 12, fy: -18, bx: 9, by: -16, armsFront: true }],
+          [0.95, { ...READY, lean: 3, crouch: 1, fx: 10, fy: -22, bx: 7, by: -20, armsFront: true }],
+        ],
+      },
+    },
+    projectile: true,
+    stream: true,
+    throwAt: 0,
+    galleryThrow: 0,
+    lock: 0.9,
+    dmg: 24,
+    speed: 1,
+    ballSpd: 0,
+    shotFx: fireBreath,
+    mouthX: 13,
+    mouthY: -30,
+    streamLife: 0.95,
+    reach: 118,
+    boomFx: smallBoom,
+    boomOpts: { size: 0.45 },
+    boomLife: 0.6,
+    push: 2.4,
+    straw: 18,
+  },
+  ring: {
+    mod: fireRing,
+    groundTarget: true,
+    aoeAt: "self",
+    aoeReach: 100,
+    strikeAt: 0.35,
+    hitAt: 0.45,
+    strikeFx: fireRing,
+    strikeLife: 2.2,
+    chargePal: PAL.fire,
+    dmg: 28,
+    speed: 1.15,
+    lock: 0.85,
+    push: 2.6,
+    straw: 20,
+  },
+  tornado: {
+    mod: holySmite,
+    groundTarget: true,
+    followFoe: true,
+    strikeAt: 0.2,
+    hitAt: 0.2,
+    hitEvery: 0.5,
+    strikeFx: fireTornado,
+    strikeOpts: { height: 80 },
+    strikeLife: 3,
+    castFx: spellCharge,
+    chargePal: PAL.fire,
+    dmg: 12,
+    speed: 1.2,
+    lock: 0.9,
+    push: 1.6,
+    straw: 10,
   },
   frostNova: {
     mod: frostNova,
@@ -412,17 +492,96 @@ const MOVES = {
     push: 2.0,
     straw: 14,
   },
-  meteor: {
-    mod: meteorCall,
+  // storm mage basic — gallery chain lightning stretched to the foe
+  chain: {
+    mod: {
+      meta: { duration: 0.55 },
+      act: {
+        poses: [
+          [0, { ...READY, lean: 4, crouch: 2, fx: 14, fy: -18, bx: -4, by: -22, armsFront: true }],
+          [0.12, { ...READY, lean: 6, crouch: 3, fx: 16, fy: -15, bx: -6, by: -20, armsFront: true }],
+          [0.55, { ...READY, lean: 2, crouch: 1, fx: 10, fy: -20, bx: 4, by: -18, armsFront: true }],
+        ],
+      },
+    },
     groundTarget: true,
-    strikeAt: 1.43,
-    hitAt: 2.05,
+    aoeAt: "self",
+    lockFoe: true,
+    arcToFoe: true,
+    strikeAt: 0.04,
+    hitAt: 0.2,
+    strikeFx: chainLightning,
+    strikeOpts: { ground: false },
+    strikeLife: 1.0,
+    strikeUncap: true,
+    dmg: 11,
+    speed: 1.6,
+    lock: 0.4,
+    push: 1.0,
+    straw: 8,
+  },
+  thunder: {
+    mod: lightningCall,
+    groundTarget: true,
+    aoeAt: "self",
+    aoeReach: 112,
+    strikeAt: 0.18,
+    hitAt: 0.28,
+    strikeFx: thunderclap,
+    strikeLife: 1.6,
+    chargePal: PAL.electric,
+    dmg: 28,
+    speed: 1.2,
+    lock: 0.78,
+    push: 2.6,
+    straw: 20,
+  },
+  orb: {
+    // summon ball lightning on the foe — wanders and zaps, not a thrown shot
+    mod: lightningCall,
+    groundTarget: true,
+    followFoe: true,
+    strikeAt: 0.18,
+    hitAt: 0.2,
+    hitEvery: 0.45,
+    strikeFx: ballLightning,
+    strikeLife: 2.6,
+    strikeUncap: true,
+    castFx: spellCharge,
+    chargePal: PAL.electric,
+    dmg: 10,
+    speed: 1.25,
+    lock: 0.7,
+    push: 1.2,
+    straw: 8,
+  },
+  cloud: {
+    mod: lightningCall,
+    groundTarget: true,
+    followFoe: true,
+    strikeAt: 0.22,
+    hitAt: 0.22,
+    hitEvery: 0.5,
+    strikeFx: stormCloud,
+    strikeLife: 3,
+    castFx: spellCharge,
+    chargePal: PAL.electric,
+    dmg: 11,
+    speed: 1.2,
+    lock: 0.85,
+    push: 1.4,
+    straw: 10,
+  },
+  meteor: {
+    mod: holySmite,
+    groundTarget: true,
+    strikeAt: 0.35,
+    hitAt: 0.97,
     strikeFx: meteor,
     strikeLife: 2.4,
-    castFx: magicCircle,
     dmg: 42,
     speed: 1.15,
-    lock: 2.25,
+    lock: 1.05,
     push: 3.8,
     straw: 40,
   },
@@ -472,18 +631,24 @@ const MOVES = {
 };
 
 /**
- * Shared elemental pool. `show` = gallery module for icon/preview (real FX from the library),
- * not the combat cast pose which is often reused across skills.
+ * Skill catalog. `show` = gallery module for icon/preview (real FX from the library).
  */
 const SKILL_INFO = {
-  fire: { name: "火球", desc: "蓄力抛出火球，按朝向直线飞，碰敌才炸。", accent: "#ff8a2a", show: fireballThrow, iconT: 1.15, tag: "火" },
-  flamePillar: { name: "火柱", desc: "敌人脚下喷发火柱。", accent: "#ff5a2a", show: flamePillar, iconT: 0.85, tag: "火" },
-  meteor: { name: "陨石", desc: "咏唱后陨石砸向敌人，超大伤害。", accent: "#ff6a3c", show: meteorCall, iconT: 2.05, tag: "火" },
+  breath: { name: "火焰吐息", desc: "无需咏唱，直接从嘴里喷出火焰锥。", accent: "#ff6a28", show: fireBreath, iconT: 0.42, tag: "火" },
+  ring: { name: "火环", desc: "以自身为中心燃起火环。", accent: "#ff8a3a", show: fireRing, iconT: 0.48, tag: "火" },
+  fire: { name: "火球", desc: "蓄力抛出大火球，按朝向飞出，碰敌爆开。", accent: "#ff8a2a", show: fireball, iconT: 0.28, tag: "火" },
+  tornado: { name: "火焰龙卷", desc: "卷起火焰龙卷，跟随敌人 3 秒并持续灼烧。", accent: "#ff5a2a", show: fireTornado, iconT: 0.55, tag: "火" },
+  meteor: { name: "陨石", desc: "陨石砸向敌人，超大伤害。", accent: "#ff6a3c", show: meteor, iconT: 0.5, tag: "火" },
+  flamePillar: { name: "火柱", desc: "敌人脚下喷发火柱。", accent: "#ff5a2a", show: flamePillar, iconT: 0.78, tag: "火" },
   ice: { name: "冰矛", desc: "凝聚冰矛掷出，命中后炸开霜花。", accent: "#7ec8ff", show: iceLanceThrow, iconT: 0.95, tag: "冰" },
   frostNova: { name: "冰环", desc: "以自身为中心爆开冰霜新星。", accent: "#a6ecff", show: frostNova, iconT: 0.7, tag: "冰" },
   iceSpikes: { name: "冰刺", desc: "霜线掠过，尖刺从敌人脚下顶出。", accent: "#62c8f4", show: iceSpikes, iconT: 0.55, tag: "冰" },
-  lightning: { name: "雷击", desc: "召雷劈向敌人脚下。", accent: "#9ad0ff", show: lightningCall, iconT: 0.85, tag: "雷" },
+  lightning: { name: "落雷", desc: "召雷劈向敌人脚下。", accent: "#9ad0ff", show: lightningStrike, iconT: 0.72, tag: "雷" },
   zap: { name: "电光", desc: "近身电弧点杀，前摇短。", accent: "#7cc8ff", show: zapHit, iconT: 0.22, tag: "雷" },
+  chain: { name: "连锁闪电", desc: "连锁电弧锁向敌人。", accent: "#7cc8ff", show: chainLightning, iconT: 0.35, tag: "雷" },
+  thunder: { name: "雷鸣", desc: "以自身为中心爆开雷霆冲击。", accent: "#a6dcff", show: thunderclap, iconT: 0.28, tag: "雷" },
+  orb: { name: "球状闪电", desc: "在敌人身边召唤电球，游走并持续电击。", accent: "#58a6ff", show: ballLightning, iconT: 0.8, tag: "雷" },
+  cloud: { name: "雷云", desc: "雷云罩住敌人 3 秒，持续落雷灼烧。", accent: "#8eb4ff", show: stormCloud, iconT: 0.9, tag: "雷" },
   holy: { name: "圣光", desc: "光柱砸向敌人脚下。", accent: "#fff4c8", show: holySmite, iconT: 0.55, tag: "圣" },
   holyPillar: { name: "圣柱", desc: "天光汇聚成柱，笼罩落点。", accent: "#ffe066", show: holyPillar, iconT: 0.85, tag: "圣" },
   stomp: { name: "地刺", desc: "尖刺从敌人脚下顶出。", accent: "#c4a882", show: earthStomp, iconT: 0.5, tag: "地" },
@@ -493,28 +658,49 @@ const SKILL_INFO = {
   starFall: { name: "星落", desc: "星屑雨砸向敌人落点。", accent: "#ecc8ff", show: starFall, iconT: 0.9, tag: "奥术" },
 };
 
-/** Picker sections — same pool, grouped by element. */
-const SKILL_GROUPS = [
-  { label: "火系", ids: ["fire", "flamePillar", "meteor"] },
-  { label: "冰系", ids: ["ice", "frostNova", "iceSpikes"] },
-  { label: "雷系", ids: ["lightning", "zap"] },
-  { label: "圣系", ids: ["holy", "holyPillar"] },
-  { label: "地系", ids: ["stomp", "quake"] },
-  { label: "自然", ids: ["root"] },
-  { label: "奥术", ids: ["disc", "starFall"] },
-];
+/** Per-class fixed kits. */
+const CLASS_KITS = {
+  mage: {
+    title: "火焰法师",
+    blurb: "火系专精 · J 火花 · 1–6 本职火招",
+    basic: "ember",
+    skills: ["breath", "ring", "fire", "tornado", "meteor", "flamePillar"],
+  },
+  storm: {
+    title: "雷系法师",
+    blurb: "雷系专精 · J 连锁闪电锁敌 · 1–4 本职雷招",
+    basic: "chain",
+    skills: ["thunder", "orb", "cloud", "lightning"],
+  },
+  sword: {
+    title: "剑士",
+    blurb: "近战专精 · 稍后开放完整编队",
+    basic: "slash",
+    skills: ["stomp", "quake", "holy", "root", "zap"],
+  },
+  archer: {
+    title: "弓箭手",
+    blurb: "远程专精 · 稍后开放完整编队",
+    basic: "arrow",
+    skills: ["ice", "iceSpikes", "lightning", "disc", "starFall"],
+  },
+};
 
-const PICKABLE = SKILL_GROUPS.flatMap((g) => g.ids).filter((id) => SKILL_INFO[id] && MOVES[id]);
-const DEFAULT_LOADOUT = ["fire", "ice", "stomp", "holy", "lightning"];
-const LOADOUT_MAX = 5;
+const LOADOUT_MAX = 6;
 
-function sanitizeLoadout() {
-  loadout = loadout.filter((id) => SKILL_INFO[id] && MOVES[id]).slice(0, LOADOUT_MAX);
+function classKit(id = heroClass) {
+  return CLASS_KITS[id] ?? CLASS_KITS.mage;
+}
+
+function applyClassKit() {
+  const kit = classKit();
+  loadout = kit.skills.filter((id) => SKILL_INFO[id] && MOVES[id]).slice(0, LOADOUT_MAX);
 }
 
 function setHeroClass(next) {
-  if (next !== "sword" && next !== "archer" && next !== "mage") return;
+  if (next !== "sword" && next !== "archer" && next !== "mage" && next !== "storm") return;
   heroClass = next;
+  applyClassKit();
   document.querySelectorAll(".class-card").forEach((el) => {
     el.classList.toggle("is-on", el.dataset.class === heroClass);
   });
@@ -523,9 +709,7 @@ function setHeroClass(next) {
 
 function startBasicAttack() {
   if (state.dodgeT > 0) return;
-  if (heroClass === "archer") startAttack("arrow");
-  else if (heroClass === "mage") startAttack("missile");
-  else startAttack("slash");
+  startAttack(classKit().basic);
 }
 
 
@@ -537,7 +721,7 @@ function skillIcon(id) {
   if (iconCache.has(id)) return iconCache.get(id);
   const info = SKILL_INFO[id];
   const mod = skillShowMod(id);
-  const canvas = renderSkillIcon(mod, info?.iconT ?? 0.4, id.length * 17 + 3);
+  const canvas = renderSkillIcon(mod, info?.iconT ?? 0.4, id.length * 17 + 3, info?.accent);
   iconCache.set(id, canvas);
   return canvas;
 }
@@ -602,21 +786,23 @@ function hidePanels() {
 
 function openSkillPicker(kind) {
   pendingFight = kind;
+  applyClassKit();
   mode = "skills";
   hidePanels();
   $("#skills").hidden = false;
   $("#hud").hidden = true;
   $("#dock").hidden = true;
-  sanitizeLoadout();
-  if (!loadout.length) loadout = DEFAULT_LOADOUT.slice();
+  const kit = classKit();
+  $("#skills-title").textContent = kit.title;
+  $("#skills-sub").innerHTML = `${kit.blurb} · 点选预览 · 本职固定 <b>${loadout.length}</b> 招`;
   buildSkillGrid();
   syncLoadoutUI();
-  const focus = loadout[0] || PICKABLE[0];
-  setFocusSkill(focus);
+  setFocusSkill(loadout[0] || kit.skills[0]);
 }
 
 function begin(kind) {
-  if (loadout.length !== LOADOUT_MAX) {
+  applyClassKit();
+  if (!loadout.length) {
     openSkillPicker(kind);
     return;
   }
@@ -631,10 +817,14 @@ function begin(kind) {
 }
 
 function syncHint() {
-  const basic = heroClass === "archer" ? "J射箭" : heroClass === "mage" ? "J奥术弹" : "J挥剑";
+  const kit = classKit();
+  const basic =
+    kit.basic === "arrow" ? "J射箭"
+      : kit.basic === "ember" ? "J火花"
+        : kit.basic === "chain" ? "J连锁"
+          : "J挥剑";
   const names = loadout.map((id, i) => `${i + 1}${SKILL_INFO[id]?.name ?? id}`).join(" ");
-  const job = heroClass === "archer" ? "弓箭手" : heroClass === "mage" ? "法师" : "剑士";
-  $("#hint").textContent = `${job} · A/D 移动 · W跳 · K闪避 · ${basic} · ${names} · Esc 暂停`;
+  $("#hint").textContent = `${kit.title} · A/D 移动 · W跳 · K闪避 · ${basic} · ${names} · Esc 暂停`;
 }
 
 function pauseGame() {
@@ -677,22 +867,9 @@ function setFocusSkill(id) {
   }
 }
 
-function toggleLoadout(id) {
-  const i = loadout.indexOf(id);
-  if (i >= 0) loadout.splice(i, 1);
-  else if (loadout.length < LOADOUT_MAX) loadout.push(id);
-  else {
-    showBanner("编队已满 5 个", 0.8);
-    return;
-  }
-  syncLoadoutUI();
-  buildSkillGrid();
-}
-
 function syncLoadoutUI() {
-  $("#pick-count").textContent = String(loadout.length);
   const go = $("#skills-go");
-  go.disabled = loadout.length !== LOADOUT_MAX;
+  go.disabled = loadout.length === 0;
   const slots = $("#loadout-slots");
   slots.innerHTML = "";
   for (let i = 0; i < LOADOUT_MAX; i++) {
@@ -701,6 +878,7 @@ function syncLoadoutUI() {
     btn.type = "button";
     btn.className = "slot" + (id ? " is-filled" : "");
     btn.dataset.index = String(i);
+    btn.disabled = true;
     if (id) {
       const info = SKILL_INFO[id];
       btn.style.setProperty("--card-accent", info.accent);
@@ -712,28 +890,18 @@ function syncLoadoutUI() {
       name.className = "name";
       name.textContent = info.name;
       btn.append(key, name);
-      btn.title = "点击卸下";
-      btn.addEventListener("click", () => {
-        loadout.splice(i, 1);
-        syncLoadoutUI();
-        buildSkillGrid();
-      });
     } else {
       btn.textContent = `空位 ${i + 1}`;
-      btn.disabled = true;
     }
     slots.append(btn);
   }
 }
 
-function buildSkillCard(id) {
+function buildSkillCard(id, slotIndex) {
   const info = SKILL_INFO[id];
-  const picked = loadout.indexOf(id);
   const btn = document.createElement("button");
   btn.type = "button";
-  btn.className = "skill-card"
-    + (picked >= 0 ? " is-picked" : "")
-    + (focusSkill === id ? " is-focus" : "");
+  btn.className = "skill-card is-picked" + (focusSkill === id ? " is-focus" : "");
   btn.dataset.id = id;
   btn.style.setProperty("--card-accent", info.accent);
   btn.append(cloneIcon(skillIcon(id)));
@@ -746,31 +914,24 @@ function buildSkillCard(id) {
     tag.textContent = info.tag;
     btn.append(tag);
   }
-  if (picked >= 0) {
-    const badge = document.createElement("span");
-    badge.className = "badge";
-    badge.textContent = String(picked + 1);
-    btn.append(badge);
-  }
-  btn.addEventListener("click", () => {
-    toggleLoadout(id);
-    setFocusSkill(id);
-  });
+  const badge = document.createElement("span");
+  badge.className = "badge";
+  badge.textContent = String(slotIndex + 1);
+  btn.append(badge);
+  btn.addEventListener("click", () => setFocusSkill(id));
   return btn;
 }
 
 function buildSkillGrid() {
   const grid = $("#skills-grid");
   grid.innerHTML = "";
-  for (const group of SKILL_GROUPS) {
-    const ids = group.ids.filter((id) => SKILL_INFO[id] && MOVES[id]);
-    if (!ids.length) continue;
-    const head = document.createElement("div");
-    head.className = "skill-group";
-    head.textContent = group.label;
-    grid.append(head);
-    for (const id of ids) grid.append(buildSkillCard(id));
-  }
+  const head = document.createElement("div");
+  head.className = "skill-group";
+  head.textContent = classKit().title + " · 本职技能";
+  grid.append(head);
+  loadout.forEach((id, i) => {
+    if (SKILL_INFO[id] && MOVES[id]) grid.append(buildSkillCard(id, i));
+  });
 }
 
 function syncDock() {
@@ -798,13 +959,28 @@ function endFight(win) {
   $("#over-sub").textContent = win ? "Boss 倒下了" : "下次看准时机再出手";
 }
 
-function parkFx(fx, x, y, flip, life = 2.2) {
+function parkFx(fx, x, y, flip, life = 2.2, extra = null) {
   if (!fx) return;
   const dur = fx.meta?.duration;
-  const capped = fx.meta?.loop
-    ? Math.min(life, 1.2)
-    : Math.min(life, (dur ?? life) + 0.2);
-  fxBag.push({ fx, x, y, flip, life: capped });
+  const uncap = !!extra?.uncap;
+  const capped = uncap
+    ? life
+    : fx.meta?.loop
+      ? Math.min(life, 1.2)
+      : Math.min(life, (dur ?? life) + 0.2);
+  fxBag.push({
+    fx,
+    x,
+    y,
+    flip,
+    life: capped,
+    followFoe: !!extra?.followFoe,
+    arcToFoe: !!extra?.arcToFoe,
+    stickCaster: !!extra?.stickCaster,
+    hitEvery: extra?.hitEvery ?? 0,
+    hitAcc: extra?.hitEvery ? extra.hitEvery : 0, // first tick on spawn
+    conf: extra?.conf ?? null,
+  });
   while (fxBag.length > FX_BAG_MAX) {
     const old = fxBag.shift();
     try { old.fx.stop?.(); } catch { /* ignore */ }
@@ -824,11 +1000,26 @@ function releaseAttack() {
   state.attack = null;
 }
 
-function spawnProjectile(atk) {
+function mouthAnchor(atk, conf) {
   const face = atk.flip ? -1 : 1;
+  const feet = attackFeetX(atk);
+  return {
+    face,
+    x: feet + face * (conf.mouthX ?? conf.muzzleX ?? 6),
+    y: playerFeetY() + (conf.mouthY ?? conf.shotY ?? -40),
+  };
+}
+
+function spawnProjectile(atk) {
   const c = atk.conf;
-  const x = attackFeetX(atk) + face * (c.muzzleX ?? 26);
-  const y = playerFeetY() + (c.shotY ?? -22);
+  const stream = !!c.stream;
+  const { face, x, y } = stream
+    ? mouthAnchor(atk, c)
+    : {
+      face: atk.flip ? -1 : 1,
+      x: attackFeetX(atk) + (atk.flip ? -1 : 1) * (c.muzzleX ?? 26),
+      y: playerFeetY() + (c.shotY ?? -22),
+    };
   const seed = (Math.random() * 1e6) | 0;
   if (c.muzzleFx) {
     parkFx(
@@ -842,9 +1033,14 @@ function spawnProjectile(atk) {
   shots.push({
     x,
     y,
-    spd: c.ballSpd || 420,
+    spd: stream ? 0 : (c.ballSpd || 420),
     face,
     conf: c,
+    stream,
+    streamLife: c.streamLife ?? 1,
+    reach: c.reach ?? 100,
+    didHit: false,
+    atkRef: stream ? atk : null,
     fx: combatFx(c.shotFx, {
       x,
       y,
@@ -862,30 +1058,67 @@ function spawnProjectile(atk) {
   });
 }
 
+function foeArcLocal(fromX, fromY) {
+  // FX origin = caster feet (incl. jump). Hand is HAND in the chain module.
+  // Tip locks onto foe chest on the ground — toY compensates when airborne.
+  const flip = foeX() < fromX;
+  const face = flip ? -1 : 1;
+  const handX = fromX + face * 10;
+  const along = Math.abs(foeX() - handX) + 10; // +10 so local tip matches foe from feet origin
+  const foeChestY = GROUND - 22;
+  return {
+    toX: Math.max(48, along),
+    toY: foeChestY - fromY,
+    flip,
+  };
+}
+
 function spawnGroundStrike(atk) {
   const c = atk.conf;
   const atSelf = c.aoeAt === "self";
   const tx = atSelf ? attackFeetX(atk) : foeX();
   const seed = (Math.random() * 1e6) | 0;
   atk.strikeX = tx;
+  const follow = !!c.followFoe && !atSelf;
+  const arc = !!c.arcToFoe;
+  const originY = arc ? playerFeetY() : GROUND;
+  const arcPt = arc ? foeArcLocal(tx, originY) : null;
   parkFx(
     combatFx(c.strikeFx, {
       x: tx,
-      y: GROUND,
+      y: originY,
       seed,
       ...(c.chargePal ? { palette: c.chargePal } : {}),
       ...(c.strikeOpts || {}),
+      ...(arcPt || {}),
     }),
     tx,
-    GROUND,
-    atk.flip,
+    originY,
+    arcPt?.flip ?? atk.flip,
     c.strikeLife ?? 3,
+    follow || c.hitEvery || c.strikeUncap || arc
+      ? {
+          uncap: follow || !!c.strikeUncap || !!c.hitEvery || arc,
+          followFoe: follow,
+          arcToFoe: arc,
+          stickCaster: arc,
+          hitEvery: c.hitEvery ?? 0,
+          conf: c.hitEvery ? c : null,
+        }
+      : null,
   );
 }
 
 function applyGroundHit(atk) {
   const c = atk.conf;
   const tx = atk.strikeX ?? (c.aoeAt === "self" ? attackFeetX(atk) : foeX());
+  // lockFoe: snap damage onto the enemy (chain basic), skip self-radius miss
+  if (c.lockFoe) {
+    const dir = Math.sign(foeX() - atk.originX) || (atk.flip ? -1 : 1);
+    tryHitFoe(c, { ignoreReach: true, dir, fromX: foeX(), shake: 1.8 });
+    state.shake = Math.max(state.shake, 1.8);
+    return;
+  }
   if (c.aoeAt === "self" && Math.abs(foeX() - tx) > (c.aoeReach ?? 100)) {
     state.shake = Math.max(state.shake, 1.2);
     return;
@@ -904,8 +1137,9 @@ function startAttack(kind) {
   const conf = MOVES[kind];
   if (!conf) return;
 
-  // aim = current facing only — never snap toward the foe
-  const flip = state.facing < 0;
+  // aim = current facing only — lockFoe basics snap toward the target
+  const flip = conf.lockFoe ? foeX() < state.px : state.facing < 0;
+  if (conf.lockFoe) state.facing = flip ? -1 : 1;
   const mod = conf.mod;
   const span = actSpan(mod);
   const lock = conf.lock ?? Math.min(span.to, 0.55);
@@ -926,7 +1160,7 @@ function startAttack(kind) {
       projectile: true,
       throwAt,
       galleryThrow,
-      poseScale: galleryThrow / Math.max(0.01, throwAt),
+      poseScale: conf.stream ? 1 : galleryThrow / Math.max(0.01, throwAt),
       shot: false,
       shotsFired: 0,
       fx: null,
@@ -1055,10 +1289,36 @@ function updateFxBag(dt) {
   for (let i = fxBag.length - 1; i >= 0; i--) {
     const bag = fxBag[i];
     bag.life -= dt;
+    if (bag.followFoe) bag.x = foeX();
+    if (bag.stickCaster) {
+      // stick to caster feet so HAND follows jump / move
+      bag.x = state.attack ? attackFeetX(state.attack) : state.px;
+      bag.y = playerFeetY();
+    }
+    if (bag.arcToFoe) {
+      // always aim at the foe — never follow walk-facing (that shoots the wrong way)
+      const pt = foeArcLocal(bag.x, bag.y);
+      bag.flip = pt.flip;
+      bag.fx.options.toX = pt.toX;
+      bag.fx.options.toY = pt.toY;
+    } else if (bag.stickCaster) {
+      bag.flip = state.facing < 0;
+    }
     bag.fx.options.x = bag.x;
     bag.fx.options.y = bag.y;
     bag.fx.options.flip = bag.flip;
     bag.fx.update(dt);
+    if (bag.hitEvery > 0 && bag.conf) {
+      bag.hitAcc += dt;
+      while (bag.hitAcc >= bag.hitEvery) {
+        bag.hitAcc -= bag.hitEvery;
+        tryHitFoe(bag.conf, {
+          ignoreReach: true,
+          fromX: bag.x,
+          shake: 1.6,
+        });
+      }
+    }
     if (bag.life <= 0 || bag.fx.done()) fxBag.splice(i, 1);
   }
 }
@@ -1067,6 +1327,45 @@ function updateShots(dt) {
   for (let i = shots.length - 1; i >= 0; i--) {
     const s = shots[i];
     s.age += dt;
+
+    if (s.stream) {
+      // stick the cone to the mouth while the cast lasts
+      if (s.atkRef && state.attack === s.atkRef) {
+        const m = mouthAnchor(s.atkRef, s.conf);
+        s.x = m.x;
+        s.y = m.y;
+        s.face = m.face;
+      }
+      s.fx.options.x = s.x;
+      s.fx.options.y = s.y;
+      s.fx.options.flip = s.face < 0;
+      s.fx.update(dt);
+
+      const tx = foeX();
+      const along = (tx - s.x) * s.face;
+      if (!s.didHit && along > 6 && along < (s.reach ?? 100)) {
+        s.didHit = true;
+        tryHitFoe(s.conf, { ignoreReach: true, dir: s.face, fromX: s.x, shake: 2.2 });
+        parkFx(
+          combatFx(s.boomFx, {
+            x: tx,
+            y: GROUND + (s.boomY ?? -10),
+            seed: (Math.random() * 1e6) | 0,
+            ...(s.boomOpts || {}),
+          }),
+          tx,
+          GROUND + (s.boomY ?? -10),
+          false,
+          s.boomLife ?? 0.7,
+        );
+      }
+      if (s.age >= (s.streamLife ?? 1) || (s.atkRef && state.attack !== s.atkRef && s.age > 0.2)) {
+        try { s.fx.stop?.(); } catch { /* ignore */ }
+        shots.splice(i, 1);
+      }
+      continue;
+    }
+
     const prev = s.x;
     s.x += s.face * s.spd * dt;
     s.fx.options.x = s.x;
@@ -1195,7 +1494,7 @@ function updateJump(dt) {
 }
 
 function airPose() {
-  const base = heroClass === "archer" ? IDLE_BOW : heroClass === "mage" ? IDLE_MAGE : IDLE_SWORD;
+  const base = heroClass === "archer" ? IDLE_BOW : isMageKit() ? IDLE_MAGE : IDLE_SWORD;
   const rising = state.vy > 40;
   return {
     ...base,
@@ -1210,7 +1509,7 @@ function airPose() {
 }
 
 function dodgePose() {
-  const base = heroClass === "archer" ? IDLE_BOW : heroClass === "mage" ? IDLE_MAGE : IDLE_SWORD;
+  const base = heroClass === "archer" ? IDLE_BOW : isMageKit() ? IDLE_MAGE : IDLE_SWORD;
   return {
     ...base,
     crouch: 6,
@@ -1284,7 +1583,8 @@ function update(dt) {
         atk.spiked = true;
       }
       if (!atk.groundHit && atk.t >= atk.hitAt) {
-        applyGroundHit(atk);
+        // follow DoT ticks from fxBag — skip the one-shot ground hit
+        if (!atk.conf.hitEvery) applyGroundHit(atk);
         atk.groundHit = true;
         if (atk.charge) {
           atk.charge.stop();
@@ -1488,7 +1788,7 @@ function render() {
   ctx.putImageData(img, ox, oy);
 }
 
-const SLOT_KEYS = ["Digit1", "Digit2", "Digit3", "Digit4", "Digit5"];
+const SLOT_KEYS = ["Digit1", "Digit2", "Digit3", "Digit4", "Digit5", "Digit6"];
 
 window.addEventListener("keydown", (e) => {
   if (!e.repeat) keys.add(e.code);
@@ -1501,7 +1801,7 @@ window.addEventListener("keydown", (e) => {
   }
   if (["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Space"].includes(e.code)) e.preventDefault();
   if (mode === "title" && (e.code === "Enter" || e.code === "Space")) openSkillPicker("train");
-  if (mode === "skills" && e.code === "Enter" && loadout.length === LOADOUT_MAX) {
+  if (mode === "skills" && e.code === "Enter" && loadout.length) {
     begin(pendingFight);
     return;
   }
@@ -1537,9 +1837,8 @@ document.addEventListener("visibilitychange", () => {
   if (document.hidden) keys.clear();
 });
 
-$("#class-sword").addEventListener("click", () => setHeroClass("sword"));
-$("#class-archer").addEventListener("click", () => setHeroClass("archer"));
-$("#class-mage").addEventListener("click", () => setHeroClass("mage"));
+$("#class-mage")?.addEventListener("click", () => setHeroClass("mage"));
+$("#class-storm")?.addEventListener("click", () => setHeroClass("storm"));
 $("#start-train").addEventListener("click", () => openSkillPicker("train"));
 $("#start-boss").addEventListener("click", () => openSkillPicker("boss"));
 $("#again").addEventListener("click", () => openSkillPicker(fight));
@@ -1547,16 +1846,12 @@ $("#resume").addEventListener("click", resumeGame);
 $("#quit").addEventListener("click", quitToTitle);
 $("#over-quit").addEventListener("click", quitToTitle);
 $("#skills-back").addEventListener("click", quitToTitle);
-$("#skills-fill").addEventListener("click", () => {
-  loadout = DEFAULT_LOADOUT.slice();
-  syncLoadoutUI();
-  buildSkillGrid();
-  setFocusSkill(loadout[0]);
-});
 $("#skills-go").addEventListener("click", () => {
-  if (loadout.length === LOADOUT_MAX) begin(pendingFight);
+  if (loadout.length) begin(pendingFight);
 });
 
+applyClassKit();
+syncHint();
 preview = new SkillPreview($("#preview"));
 
 let last = performance.now();

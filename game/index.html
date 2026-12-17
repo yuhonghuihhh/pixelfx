@@ -34,24 +34,21 @@
 
       <section class="panel" id="title">
         <h1>像素对决</h1>
-        <p class="tag">选职业 · 编五招 · 主动出手</p>
+        <p class="tag">先选法师 · 本职自带技能</p>
         <div class="class-pick" id="class-pick">
-          <button type="button" class="class-card is-on" data-class="sword" id="class-sword">
-            <strong>剑士</strong>
-            <span>J 挥剑 · K 闪避</span>
+          <button type="button" class="class-card is-on" data-class="mage" id="class-mage">
+            <strong>火焰法师</strong>
+            <span>J 火花 · 1–6 火系专精</span>
           </button>
-          <button type="button" class="class-card" data-class="archer" id="class-archer">
-            <strong>弓箭手</strong>
-            <span>J 射箭 · K 闪避</span>
-          </button>
-          <button type="button" class="class-card" data-class="mage" id="class-mage">
-            <strong>法师</strong>
-            <span>J 奥术弹 · K 闪避</span>
+          <button type="button" class="class-card" data-class="storm" id="class-storm">
+            <strong>雷系法师</strong>
+            <span>J 连锁锁敌 · 1–4 雷系专精</span>
           </button>
         </div>
         <ul class="tips">
-          <li>职业只改普攻手感；<b>1–5</b> 从共用元素池编队</li>
-          <li><b>A/D</b> 移动 · <b>W</b> 跳 · <b>J</b> 普攻 · <b>K</b> 闪避</li>
+          <li>火焰：<b>吐息 / 火环 / 火球 / 龙卷 / 陨石 / 火柱</b></li>
+          <li>雷系：<b>J连锁 · 雷鸣 / 电球 / 雷云 / 落雷</b></li>
+          <li><b>A/D</b> 移动 · <b>W</b> 跳 · <b>J</b> 普攻 · <b>K</b> 闪避 · <b>1–6</b> 技能</li>
         </ul>
         <div class="title-actions">
           <button type="button" class="btn" id="start-train">训练场</button>
@@ -62,8 +59,8 @@
       <section class="panel skills-panel" id="skills" hidden>
         <div class="skills-head">
           <div>
-            <h2>选择技能</h2>
-            <p class="tag" id="skills-sub">点选预览并编入 · 再点卸下 · 已选 <b id="pick-count">0</b>/5</p>
+            <h2 id="skills-title">火焰法师</h2>
+            <p class="tag" id="skills-sub">本职固定技能 · 点选预览</p>
           </div>
           <button type="button" class="btn ghost" id="skills-back">返回</button>
         </div>
@@ -82,8 +79,7 @@
         <div class="loadout">
           <div class="loadout-slots" id="loadout-slots"></div>
           <div class="title-actions">
-            <button type="button" class="btn ghost" id="skills-fill">推荐五招</button>
-            <button type="button" class="btn" id="skills-go" disabled>开战</button>
+            <button type="button" class="btn" id="skills-go">开战</button>
           </div>
         </div>
       </section>

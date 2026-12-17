@@ -15,7 +15,7 @@ export const meta = {
   fps: 30,
   bg: "ground",
   actor: 2,
-  options: { palette: VOLT, sparks: PLASMA, seed: 3 },
+  options: { palette: VOLT, sparks: PLASMA, seed: 3, toX: undefined, ground: true },
 };
 
 const AIM = { ...READY, x: -6, crouch: 4, lean: 4, fx: 16, fy: -16, bx: -6, by: -23, ffx: 11, fbx: -9 };
@@ -45,6 +45,12 @@ const WIND = 0.12, LEAP = 0.05, GAP = 0.075, HOLD = 0.78, BREAK = 0.16, ASH = he
 const on = (i) => WIND + i * GAP + LEAP; // when link i lands on its target
 const off = (i) => HOLD + i * 0.05; // when it starts to give out
 
+/** Combat lock-on: one hop — hand straight to the foe (gallery style, no mid nodes). */
+function hopsForReach(toX, toY = -22) {
+  const end = Math.max(48, toX);
+  return [[end, toY]];
+}
+
 // a link's strength: a hard first flash, a restless hum, then it stutters out
 function level(i, t) {
   const a = t - on(i);
@@ -57,10 +63,29 @@ function level(i, t) {
 export function create(o) {
   const C = fit(o.palette, 8), R = new Rng(o.seed), floor = () => 0;
   const ps = new Particles({ rng: R, ground: floor, sparks: o.sparks }), hot = new Particles({ rng: R, ground: floor }), lights = new Lights();
-  const pts = [HAND, ...HOPS], hit = HOPS.map(() => false), popped = HOPS.map(() => false);
+  // live hop list — combat updates o.toX so the chain reaches the foe
+  let hops = (o.hops ?? (o.toX != null ? hopsForReach(o.toX, o.toY ?? -22) : HOPS)).map((p) => p.slice());
+  const pts = [HAND.slice(), ...hops.map((p) => p.slice())];
+  const hit = hops.map(() => false), popped = hops.map(() => false);
   // where each target grounds itself: a spot on the floor below it
-  const ground = HOPS.map(([x]) => x + R.range(-5, 5));
+  const ground = hops.map(([x]) => x + R.range(-5, 5));
   let t = 0;
+
+  const syncHops = () => {
+    // keep hand node live if combat passes handX/handY
+    if (o.handX != null) pts[0][0] = o.handX;
+    if (o.handY != null) pts[0][1] = o.handY;
+    const next = o.hops ?? (o.toX != null ? hopsForReach(o.toX, o.toY ?? -22) : null);
+    if (!next) return;
+    for (let i = 0; i < hops.length; i++) {
+      hops[i][0] = next[i][0];
+      hops[i][1] = next[i][1];
+      pts[i + 1][0] = next[i][0];
+      pts[i + 1][1] = next[i][1];
+      ground[i] = next[i][0];
+    }
+  };
+
   const shape = (i, f, salt = 0) => {
     const r = rng(o.seed, 31 + salt, i, f), [x0, y0] = pts[i], [x1, y1] = pts[i + 1], L = Math.hypot(x1 - x0, y1 - y0);
     return bowed(r, x0, y0, x1, y1, -L * r.range(0.05, 0.15), 0.2, 0.08);
@@ -68,12 +93,13 @@ export function create(o) {
   return {
     update(dt) {
       t += dt;
+      syncHops();
       // the charge gathers at the hand
       if (t < WIND && R.chance(70 * dt)) {
         const a = R.range(0, TAU), d = R.range(10, 24), T = R.range(0.06, 0.1), v = (d * 3) / (Math.exp(3 * T) - 1);
         ps.spawn(P.STREAK, HAND[0] + Math.cos(a) * d, HAND[1] + Math.sin(a) * d, -Math.cos(a) * v, -Math.sin(a) * v, T, R.chance(0.5) ? C[6] : C[5]);
       }
-      for (const [i, [x, y]] of HOPS.entries()) {
+      for (const [i, [x, y]] of hops.entries()) {
         if (!hit[i] && t >= on(i)) {
           hit[i] = true;
           const [px, py] = pts[i], dir = Math.atan2(y - py, x - px);
@@ -94,7 +120,7 @@ export function create(o) {
             const u = R.next(), [x0, y0] = pts[i];
             ps.spawn(P.SPARK, lerp(x0, x, u), lerp(y0, y, u) - 2, R.range(-60, 60), R.range(-90, 20), R.range(0.1, 0.25));
           }
-          if (R.chance(7 * dt)) ps.spawn(P.SPARK, ground[i], -1, R.range(-70, 70), -R.range(40, 140), R.range(0.12, 0.3));
+          if (o.ground !== false && R.chance(7 * dt)) ps.spawn(P.SPARK, ground[i], -1, R.range(-70, 70), -R.range(40, 140), R.range(0.12, 0.3));
           if (R.chance(2 * dt)) hot.spawn(P.SPARK, x + R.range(-3, 3), y + 3, R.range(-30, 30), R.range(-30, 10), R.range(0.5, 0.8));
         }
         // when it gives out, the target pops once more and smokes
@@ -113,17 +139,21 @@ export function create(o) {
       lights.update(dt);
     },
     drawBack(p) {
-      // the floor scorches where the targets ground themselves
-      for (const [i] of HOPS.entries()) {
-        const a = t - on(i);
-        if (a < 0) continue;
-        const T0 = Math.min(1, a / 0.2) * Math.pow(clamp(1 - (t - off(i)) / 0.7), 1.3) * 0.9;
-        scorch(p, ground[i], 0, 7, T0, 1 - smooth(1.35, 1.75, t));
+      syncHops();
+      // the floor scorches where the targets ground themselves (gallery only)
+      if (o.ground !== false) {
+        for (const [i] of hops.entries()) {
+          const a = t - on(i);
+          if (a < 0) continue;
+          const T0 = Math.min(1, a / 0.2) * Math.pow(clamp(1 - (t - off(i)) / 0.7), 1.3) * 0.9;
+          scorch(p, ground[i], 0, 7, T0, 1 - smooth(1.35, 1.75, t));
+        }
       }
       ps.draw(p, "back");
       hot.draw(p, "back");
     },
     draw(p) {
+      syncHops();
       const f = Math.floor(t * 30 + 1e-4), f2 = f >> 1;
       // the hand: a node that swells while the charge gathers and holds the chain
       const kh = t < WIND ? t / WIND : level(0, t);
@@ -138,7 +168,7 @@ export function create(o) {
           crackle(p, zigzag(r2, HAND[0], HAND[1], HAND[0] + Math.cos(a) * d, HAND[1] + Math.sin(a) * d, 0.4, 0.3), 0.6 * kh, C, 0.3);
         }
       }
-      for (const [i, [x, y]] of HOPS.entries()) {
+      for (const [i, [x, y]] of hops.entries()) {
         const t0 = WIND + i * GAP, [x0, y0] = pts[i];
         // the leap: the bolt races out from the last node with a hot head
         if (t >= t0 && t < on(i)) {
@@ -177,7 +207,7 @@ export function create(o) {
             const a0 = r2.range(0, TAU), a1 = a0 + r2.sign() * r2.range(0.5, 1), d0 = r2.range(4, 6), d1 = r2.range(5, 8);
             crackle(p, zigzag(r2, x + Math.cos(a0) * d0, y + Math.sin(a0) * d0, x + Math.cos(a1) * d1, y + Math.sin(a1) * d1, 0.35, 0), r2.range(0.45, 0.7) * k, C, 0.25);
           }
-          if (r2.next() < 0.3 * k) {
+          if (o.ground !== false && r2.next() < 0.3 * k) {
             const gx = ground[i] + r2.range(-3, 3);
             crackle(p, zigzag(r2, x + r2.range(-2, 2), y + 3, gx, -0.5, 0.3, 0.35), 0.75 * k, C, 0.35);
             p.glow(gx, -1, 12, C[5], 0.5 * k);
