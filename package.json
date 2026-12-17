@@ -16,7 +16,8 @@
     "render": "node tools/render.mjs",
     "check": "node tools/check.mjs",
     "gallery": "node tools/serve.mjs",
-    "game": "node tools/serve.mjs"
+    "game": "node tools/serve.mjs",
+    "build:game": "node tools/build-game.mjs"
   },
   "devDependencies": {
     "esbuild": "^0.25.10"

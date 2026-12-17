@@ -1,36 +1,37 @@
 // 像素对决 — 侧视主动战斗：训练场木人 + Boss 战（A/D 移动，J/K/U 攻击）
 
 import {
-  createFrame, clearFrame, createFx, actSpan, composite, posed, poseAt, READY, Target, PAL,
+  createFrame, createFx, actSpan, composite, posed, poseAt, READY, Target, PAL,
 } from "../src/core/index.js";
 import { renderSkillIcon, SkillPreview, cloneIcon } from "./skills-ui.js";
 import * as swordSlash from "../src/fx/melee/sword-slash.js";
-import * as dashStrike from "../src/fx/moves/dash-strike.js";
 import * as arrowShot from "../src/fx/moves/arrow-shot.js";
 import * as fireballThrow from "../src/fx/moves/fireball-throw.js";
 import * as arrowProj from "../src/fx/projectiles/arrow.js";
+import * as energyDisc from "../src/fx/projectiles/energy-disc.js";
 import * as earthStomp from "../src/fx/moves/earth-stomp.js";
-import * as groundPound from "../src/fx/moves/ground-pound.js";
 import * as holySmite from "../src/fx/moves/holy-smite.js";
 import * as iceLanceThrow from "../src/fx/moves/ice-lance-throw.js";
 import * as lightningCall from "../src/fx/moves/lightning-call.js";
 import * as meteorCall from "../src/fx/moves/meteor-call.js";
-import * as pistolShots from "../src/fx/moves/pistol-shots.js";
-import * as rocketLauncher from "../src/fx/moves/rocket-launcher.js";
-import * as swordCombo from "../src/fx/moves/sword-combo.js";
 import * as earthSpike from "../src/fx/nature/earth-spike.js";
+import * as quake from "../src/fx/nature/quake.js";
+import * as rootSnare from "../src/fx/nature/root-snare.js";
 import * as spellCharge from "../src/fx/arcane/spell-charge.js";
 import * as magicCircle from "../src/fx/arcane/magic-circle-cast.js";
+import * as starFall from "../src/fx/arcane/star-fall.js";
 import * as fireball from "../src/fx/fire/fireball.js";
+import * as flamePillar from "../src/fx/fire/flame-pillar.js";
 import * as meteor from "../src/fx/fire/meteor.js";
 import * as smallBoom from "../src/fx/explosions/small-explosion.js";
 import * as iceLance from "../src/fx/ice/ice-lance.js";
+import * as frostNova from "../src/fx/ice/frost-nova.js";
+import * as iceSpikes from "../src/fx/ice/ice-spikes.js";
 import * as snowBurst from "../src/fx/ice/snowflake-burst.js";
 import * as smite from "../src/fx/holy/smite.js";
+import * as holyPillar from "../src/fx/holy/holy-pillar.js";
 import * as lightningStrike from "../src/fx/lightning/lightning-strike.js";
-import * as rocket from "../src/fx/projectiles/rocket.js";
-import * as bulletTracer from "../src/fx/projectiles/bullet-tracer.js";
-import * as muzzlePistol from "../src/fx/projectiles/muzzle-pistol.js";
+import * as zapHit from "../src/fx/lightning/zap-hit.js";
 import * as hitSpark from "../src/fx/impacts/hit-spark.js";
 import * as slimeCritter from "../src/fx/critters/slime.js";
 
@@ -55,6 +56,12 @@ canvas.width = VW;
 canvas.height = VH;
 const frame = createFrame(VW, VH);
 const img = ctx.createImageData(VW, VH);
+/** Combat FX run at 60 Hz sim — gallery default 120 Hz over-spawns particles and hitchs. */
+const COMBAT_FX = { simHz: 60 };
+const FX_BAG_MAX = 5;
+function combatFx(mod, o = {}) {
+  return createFx(mod, { ...COMBAT_FX, ...o });
+}
 
 const keys = new Set();
 
@@ -74,12 +81,20 @@ const WALK_BOW = [
 ];
 const IDLE_SWORD = { ...READY, weapon: "sword", sa: -0.55, fx: 10, fy: -20, bx: 7, by: -18, ffx: 6, fbx: -6 };
 const IDLE_BOW = { ...READY, weapon: "bow", sa: -0.4, fx: 12, fy: -20, bx: 6, by: -17, ffx: 6, fbx: -6 };
+const IDLE_MAGE = { ...READY, fx: 10, fy: -22, bx: 7, by: -20, ffx: 5, fbx: -5, armsFront: true };
+const WALK_MAGE = [
+  [0, { ...READY, ffx: 10, ffy: -3, fbx: -8, fby: -5, toeB: true, lean: 2, fx: 8, fy: -20, bx: 6, by: -18 }],
+  [0.12, { ...READY, ffx: 2, ffy: -6, fbx: 2, fby: -4, lean: 3, crouch: 2, fx: 8, fy: -18, bx: 6, by: -16 }],
+  [0.24, { ...READY, ffx: -8, ffy: -4, toeF: true, fbx: 10, fby: -3, lean: 2, fx: 8, fy: -20, bx: 6, by: -18 }],
+  [0.36, { ...READY, ffx: 1, ffy: -4, fbx: 1, fby: -6, lean: 2, crouch: 1, fx: 8, fy: -19, bx: 6, by: -17 }],
+  [0.48, { ...READY, ffx: 10, ffy: -3, fbx: -8, fby: -5, toeB: true, lean: 2, fx: 8, fy: -20, bx: 6, by: -18 }],
+];
 
 /** @type {'title'|'skills'|'play'|'pause'|'over'} */
 let mode = "title";
 /** @type {'train'|'boss'} */
 let fight = "train";
-/** @type {'sword'|'archer'} */
+/** @type {'sword'|'archer'|'mage'} */
 let heroClass = "sword";
 /** @type {string[]} up to 5 move ids */
 let loadout = [];
@@ -87,10 +102,12 @@ let pendingFight = "train";
 let focusSkill = null;
 
 function walkCycle() {
-  return heroClass === "archer" ? WALK_BOW : WALK_SWORD;
+  if (heroClass === "archer") return WALK_BOW;
+  if (heroClass === "mage") return WALK_MAGE;
+  return WALK_SWORD;
 }
 function idlePose() {
-  const base = heroClass === "archer" ? IDLE_BOW : IDLE_SWORD;
+  const base = heroClass === "archer" ? IDLE_BOW : heroClass === "mage" ? IDLE_MAGE : IDLE_SWORD;
   return { ...base, crouch: (base.crouch ?? 0) + (((state.time * 2.2) | 0) & 1) };
 }
 
@@ -173,7 +190,7 @@ const boss = {
 };
 
 function makeBossFx() {
-  return createFx(slimeCritter, {
+  return combatFx(slimeCritter, {
     x: boss.x,
     y: GROUND,
     flip: true,
@@ -182,12 +199,11 @@ function makeBossFx() {
   });
 }
 
-// lock = when the player can cancel / chain (NOT gallery meta.duration)
-// projectile: flies in facing dir, boom only on contact
-// groundTarget: strike FX at foe feet
+// Class basics (J) + shared elemental pool (1–5).
+// projectile: facing flight, boom on contact · groundTarget: FX at foe/self
 const MOVES = {
+  // —— class basics ——
   slash: { mod: swordSlash, reach: 70, dmg: 14, speed: 1.2, lock: 0.28, push: 2.2, straw: 14 },
-  dash: { mod: dashStrike, reach: 140, dmg: 28, speed: 1.1, lock: 0.48, push: 3.4, straw: 28 },
   arrow: {
     mod: arrowShot,
     projectile: true,
@@ -208,8 +224,28 @@ const MOVES = {
     push: 2.0,
     straw: 12,
   },
-  combo: { mod: swordCombo, reach: 95, dmg: 12, speed: 1.15, lock: 1.55, push: 2.4, straw: 16, multiHit: true },
-  pound: { mod: groundPound, reach: 110, dmg: 30, speed: 1.1, lock: 0.95, push: 3.2, straw: 28 },
+  missile: {
+    mod: fireballThrow,
+    projectile: true,
+    throwAt: 0.4,
+    galleryThrow: 0.95,
+    lock: 0.55,
+    dmg: 16,
+    speed: 1.55,
+    ballSpd: 500,
+    shotFx: energyDisc,
+    shotY: -24,
+    muzzleX: 22,
+    boomFx: hitSpark,
+    boomY: -24,
+    boomOpts: { height: 26 },
+    boomLife: 0.5,
+    hitR: 14,
+    chargePal: PAL.arcane,
+    push: 1.8,
+    straw: 10,
+  },
+  // —— shared elemental pool ——
   fire: {
     mod: fireballThrow,
     projectile: true,
@@ -246,43 +282,24 @@ const MOVES = {
     push: 2.2,
     straw: 12,
   },
-  rocket: {
-    mod: rocketLauncher,
+  disc: {
+    mod: fireballThrow,
     projectile: true,
-    throwAt: 0.48,
-    galleryThrow: 0.6,
-    lock: 0.7,
-    dmg: 36,
-    speed: 1.35,
-    ballSpd: 380,
-    shotFx: rocket,
-    shotY: -21,
-    muzzleX: 34,
-    boomFx: smallBoom,
-    boomOpts: { size: 0.85 },
-    push: 3.6,
-    straw: 36,
-  },
-  pistol: {
-    mod: pistolShots,
-    projectile: true,
-    multiShot: true,
-    shotTimes: [0.14, 0.42, 0.7],
-    lock: 0.95,
-    dmg: 10,
-    speed: 1.25,
-    ballSpd: 900,
-    shotFx: bulletTracer,
-    shotY: -32,
-    muzzleX: 28,
-    muzzleFx: muzzlePistol,
+    throwAt: 0.45,
+    galleryThrow: 0.95,
+    lock: 0.62,
+    dmg: 20,
+    speed: 1.5,
+    ballSpd: 480,
+    shotFx: energyDisc,
+    shotY: -22,
+    muzzleX: 24,
     boomFx: hitSpark,
-    boomY: -30,
-    boomOpts: { height: 28 },
+    boomY: -22,
     boomLife: 0.55,
-    hitR: 14,
-    push: 1.4,
-    straw: 8,
+    chargePal: PAL.arcane,
+    push: 2.0,
+    straw: 12,
   },
   stomp: {
     mod: earthStomp,
@@ -291,26 +308,83 @@ const MOVES = {
     hitAt: 0.06,
     strikeFx: earthSpike,
     strikeOpts: { height: 62 },
-    strikeLife: 3.2,
+    strikeLife: 1.8,
     dmg: 26,
     speed: 1.05,
     lock: 0.68,
     push: 2.8,
     straw: 22,
   },
+  flamePillar: {
+    mod: holySmite,
+    groundTarget: true,
+    strikeAt: 0.2,
+    hitAt: 0.55,
+    strikeFx: flamePillar,
+    strikeOpts: { height: 120 },
+    strikeLife: 2.0,
+    castFx: spellCharge,
+    chargePal: PAL.fire,
+    dmg: 32,
+    speed: 1.15,
+    lock: 0.85,
+    push: 2.8,
+    straw: 26,
+  },
+  frostNova: {
+    mod: frostNova,
+    groundTarget: true,
+    aoeAt: "self",
+    aoeReach: 108,
+    strikeAt: 0.4,
+    hitAt: 0.5,
+    strikeFx: frostNova,
+    strikeLife: 1.8,
+    dmg: 26,
+    speed: 1.15,
+    lock: 0.9,
+    push: 2.4,
+    straw: 18,
+  },
+  iceSpikes: {
+    mod: earthStomp,
+    groundTarget: true,
+    strikeAt: 0.12,
+    hitAt: 0.45,
+    strikeFx: iceSpikes,
+    strikeLife: 1.8,
+    chargePal: PAL.ice,
+    dmg: 28,
+    speed: 1.2,
+    lock: 0.75,
+    push: 2.6,
+    straw: 22,
+  },
   holy: {
     mod: holySmite,
     groundTarget: true,
-    // smite telegraphs from t=0, impact ~0.54
     strikeAt: 0,
     hitAt: 0.54,
     strikeFx: smite,
-    strikeLife: 2.6,
+    strikeLife: 1.6,
     dmg: 28,
     speed: 1.2,
     lock: 0.8,
     push: 2.6,
     straw: 22,
+  },
+  holyPillar: {
+    mod: holySmite,
+    groundTarget: true,
+    strikeAt: 0.15,
+    hitAt: 0.66,
+    strikeFx: holyPillar,
+    strikeLife: 1.8,
+    dmg: 30,
+    speed: 1.15,
+    lock: 0.95,
+    push: 2.5,
+    straw: 20,
   },
   lightning: {
     mod: lightningCall,
@@ -318,21 +392,33 @@ const MOVES = {
     strikeAt: 0,
     hitAt: 0.76,
     strikeFx: lightningStrike,
-    strikeLife: 2.8,
+    strikeLife: 1.8,
     dmg: 30,
     speed: 1.15,
     lock: 1.05,
     push: 2.8,
     straw: 24,
   },
+  zap: {
+    mod: lightningCall,
+    groundTarget: true,
+    strikeAt: 0.25,
+    hitAt: 0.35,
+    strikeFx: zapHit,
+    strikeLife: 0.9,
+    dmg: 22,
+    speed: 1.35,
+    lock: 0.55,
+    push: 2.0,
+    straw: 14,
+  },
   meteor: {
     mod: meteorCall,
     groundTarget: true,
-    // meteor.js hits at 0.62 after spawn
     strikeAt: 1.43,
     hitAt: 2.05,
     strikeFx: meteor,
-    strikeLife: 4.5,
+    strikeLife: 2.4,
     castFx: magicCircle,
     dmg: 42,
     speed: 1.15,
@@ -340,20 +426,85 @@ const MOVES = {
     push: 3.8,
     straw: 40,
   },
+  quake: {
+    mod: earthStomp,
+    groundTarget: true,
+    aoeAt: "self",
+    aoeReach: 128,
+    strikeAt: 0.08,
+    hitAt: 0.5,
+    strikeFx: quake,
+    strikeLife: 1.8,
+    dmg: 30,
+    speed: 1.1,
+    lock: 0.95,
+    push: 3.0,
+    straw: 28,
+  },
+  root: {
+    mod: earthStomp,
+    groundTarget: true,
+    strikeAt: 0.12,
+    hitAt: 0.35,
+    strikeFx: rootSnare,
+    strikeLife: 1.5,
+    dmg: 24,
+    speed: 1.15,
+    lock: 0.7,
+    push: 1.2,
+    straw: 16,
+  },
+  starFall: {
+    mod: meteorCall,
+    groundTarget: true,
+    strikeAt: 0.5,
+    hitAt: 1.0,
+    strikeFx: starFall,
+    strikeLife: 1.6,
+    castFx: spellCharge,
+    chargePal: PAL.arcane,
+    dmg: 34,
+    speed: 1.2,
+    lock: 1.35,
+    push: 2.6,
+    straw: 24,
+  },
 };
 
-/** Element skills only in the loadout picker (no guns / melee combos). */
+/**
+ * Shared elemental pool. `show` = gallery module for icon/preview (real FX from the library),
+ * not the combat cast pose which is often reused across skills.
+ */
 const SKILL_INFO = {
-  fire: { name: "火球", desc: "蓄力抛出火球，朝你面向直线飞行，碰敌才炸。", accent: "#ff8a2a", iconT: 1.15 },
-  ice: { name: "冰矛", desc: "凝聚冰矛掷出，命中后炸开霜花。", accent: "#7ec8ff", iconT: 0.95 },
-  holy: { name: "圣光", desc: "光柱落在敌人脚下，砸出圣洁冲击。", accent: "#fff4c8", iconT: 0.55 },
-  lightning: { name: "雷击", desc: "召雷劈向敌人脚下，连环余震。", accent: "#9ad0ff", iconT: 0.8 },
-  meteor: { name: "陨石", desc: "咏唱后陨石砸向敌人落点，超大伤害。", accent: "#ff6a3c", iconT: 2.05 },
-  stomp: { name: "地刺", desc: "踏地震碎地面，尖刺从敌人脚下顶出。", accent: "#c4a882", iconT: 0.2 },
+  fire: { name: "火球", desc: "蓄力抛出火球，按朝向直线飞，碰敌才炸。", accent: "#ff8a2a", show: fireballThrow, iconT: 1.15, tag: "火" },
+  flamePillar: { name: "火柱", desc: "敌人脚下喷发火柱。", accent: "#ff5a2a", show: flamePillar, iconT: 0.85, tag: "火" },
+  meteor: { name: "陨石", desc: "咏唱后陨石砸向敌人，超大伤害。", accent: "#ff6a3c", show: meteorCall, iconT: 2.05, tag: "火" },
+  ice: { name: "冰矛", desc: "凝聚冰矛掷出，命中后炸开霜花。", accent: "#7ec8ff", show: iceLanceThrow, iconT: 0.95, tag: "冰" },
+  frostNova: { name: "冰环", desc: "以自身为中心爆开冰霜新星。", accent: "#a6ecff", show: frostNova, iconT: 0.7, tag: "冰" },
+  iceSpikes: { name: "冰刺", desc: "霜线掠过，尖刺从敌人脚下顶出。", accent: "#62c8f4", show: iceSpikes, iconT: 0.55, tag: "冰" },
+  lightning: { name: "雷击", desc: "召雷劈向敌人脚下。", accent: "#9ad0ff", show: lightningCall, iconT: 0.85, tag: "雷" },
+  zap: { name: "电光", desc: "近身电弧点杀，前摇短。", accent: "#7cc8ff", show: zapHit, iconT: 0.22, tag: "雷" },
+  holy: { name: "圣光", desc: "光柱砸向敌人脚下。", accent: "#fff4c8", show: holySmite, iconT: 0.55, tag: "圣" },
+  holyPillar: { name: "圣柱", desc: "天光汇聚成柱，笼罩落点。", accent: "#ffe066", show: holyPillar, iconT: 0.85, tag: "圣" },
+  stomp: { name: "地刺", desc: "尖刺从敌人脚下顶出。", accent: "#c4a882", show: earthStomp, iconT: 0.5, tag: "地" },
+  quake: { name: "地震", desc: "自身周围地面撕裂震击。", accent: "#8e86a8", show: quake, iconT: 0.55, tag: "地" },
+  root: { name: "缠绕", desc: "根须在敌人脚下爆发束缚。", accent: "#6cb83a", show: rootSnare, iconT: 0.45, tag: "自然" },
+  disc: { name: "奥术盘", desc: "掷出旋转奥术锯盘，按朝向飞出。", accent: "#c684ff", show: energyDisc, iconT: 0.2, tag: "奥术" },
+  starFall: { name: "星落", desc: "星屑雨砸向敌人落点。", accent: "#ecc8ff", show: starFall, iconT: 0.9, tag: "奥术" },
 };
 
-// slash / dash / arrow are class basics (J / K), not loadout picks
-const PICKABLE = Object.keys(SKILL_INFO).filter((id) => MOVES[id]);
+/** Picker sections — same pool, grouped by element. */
+const SKILL_GROUPS = [
+  { label: "火系", ids: ["fire", "flamePillar", "meteor"] },
+  { label: "冰系", ids: ["ice", "frostNova", "iceSpikes"] },
+  { label: "雷系", ids: ["lightning", "zap"] },
+  { label: "圣系", ids: ["holy", "holyPillar"] },
+  { label: "地系", ids: ["stomp", "quake"] },
+  { label: "自然", ids: ["root"] },
+  { label: "奥术", ids: ["disc", "starFall"] },
+];
+
+const PICKABLE = SKILL_GROUPS.flatMap((g) => g.ids).filter((id) => SKILL_INFO[id] && MOVES[id]);
 const DEFAULT_LOADOUT = ["fire", "ice", "stomp", "holy", "lightning"];
 const LOADOUT_MAX = 5;
 
@@ -362,7 +513,7 @@ function sanitizeLoadout() {
 }
 
 function setHeroClass(next) {
-  if (next !== "sword" && next !== "archer") return;
+  if (next !== "sword" && next !== "archer" && next !== "mage") return;
   heroClass = next;
   document.querySelectorAll(".class-card").forEach((el) => {
     el.classList.toggle("is-on", el.dataset.class === heroClass);
@@ -373,15 +524,19 @@ function setHeroClass(next) {
 function startBasicAttack() {
   if (state.dodgeT > 0) return;
   if (heroClass === "archer") startAttack("arrow");
+  else if (heroClass === "mage") startAttack("missile");
   else startAttack("slash");
 }
 
 
 const iconCache = new Map();
+function skillShowMod(id) {
+  return SKILL_INFO[id]?.show ?? MOVES[id]?.mod;
+}
 function skillIcon(id) {
   if (iconCache.has(id)) return iconCache.get(id);
   const info = SKILL_INFO[id];
-  const mod = MOVES[id]?.mod;
+  const mod = skillShowMod(id);
   const canvas = renderSkillIcon(mod, info?.iconT ?? 0.4, id.length * 17 + 3);
   iconCache.set(id, canvas);
   return canvas;
@@ -476,9 +631,9 @@ function begin(kind) {
 }
 
 function syncHint() {
-  const basic = heroClass === "archer" ? "J射箭" : "J挥剑";
+  const basic = heroClass === "archer" ? "J射箭" : heroClass === "mage" ? "J奥术弹" : "J挥剑";
   const names = loadout.map((id, i) => `${i + 1}${SKILL_INFO[id]?.name ?? id}`).join(" ");
-  const job = heroClass === "archer" ? "弓箭手" : "剑士";
+  const job = heroClass === "archer" ? "弓箭手" : heroClass === "mage" ? "法师" : "剑士";
   $("#hint").textContent = `${job} · A/D 移动 · W跳 · K闪避 · ${basic} · ${names} · Esc 暂停`;
 }
 
@@ -513,7 +668,7 @@ let preview = null;
 function setFocusSkill(id) {
   focusSkill = id;
   const info = SKILL_INFO[id];
-  const mod = MOVES[id]?.mod;
+  const mod = skillShowMod(id);
   $("#preview-name").textContent = info?.name ?? id;
   $("#preview-desc").textContent = info?.desc ?? "";
   if (preview && mod) preview.show(mod, id.length * 13 + 5);
@@ -571,34 +726,50 @@ function syncLoadoutUI() {
   }
 }
 
+function buildSkillCard(id) {
+  const info = SKILL_INFO[id];
+  const picked = loadout.indexOf(id);
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = "skill-card"
+    + (picked >= 0 ? " is-picked" : "")
+    + (focusSkill === id ? " is-focus" : "");
+  btn.dataset.id = id;
+  btn.style.setProperty("--card-accent", info.accent);
+  btn.append(cloneIcon(skillIcon(id)));
+  const em = document.createElement("em");
+  em.textContent = info.name;
+  btn.append(em);
+  if (info.tag) {
+    const tag = document.createElement("span");
+    tag.className = "tag-chip";
+    tag.textContent = info.tag;
+    btn.append(tag);
+  }
+  if (picked >= 0) {
+    const badge = document.createElement("span");
+    badge.className = "badge";
+    badge.textContent = String(picked + 1);
+    btn.append(badge);
+  }
+  btn.addEventListener("click", () => {
+    toggleLoadout(id);
+    setFocusSkill(id);
+  });
+  return btn;
+}
+
 function buildSkillGrid() {
   const grid = $("#skills-grid");
   grid.innerHTML = "";
-  for (const id of PICKABLE) {
-    const info = SKILL_INFO[id];
-    const picked = loadout.indexOf(id);
-    const btn = document.createElement("button");
-    btn.type = "button";
-    btn.className = "skill-card"
-      + (picked >= 0 ? " is-picked" : "")
-      + (focusSkill === id ? " is-focus" : "");
-    btn.dataset.id = id;
-    btn.style.setProperty("--card-accent", info.accent);
-    btn.append(cloneIcon(skillIcon(id)));
-    const em = document.createElement("em");
-    em.textContent = info.name;
-    btn.append(em);
-    if (picked >= 0) {
-      const badge = document.createElement("span");
-      badge.className = "badge";
-      badge.textContent = String(picked + 1);
-      btn.append(badge);
-    }
-    btn.addEventListener("click", () => {
-      toggleLoadout(id);
-      setFocusSkill(id);
-    });
-    grid.append(btn);
+  for (const group of SKILL_GROUPS) {
+    const ids = group.ids.filter((id) => SKILL_INFO[id] && MOVES[id]);
+    if (!ids.length) continue;
+    const head = document.createElement("div");
+    head.className = "skill-group";
+    head.textContent = group.label;
+    grid.append(head);
+    for (const id of ids) grid.append(buildSkillCard(id));
   }
 }
 
@@ -629,7 +800,15 @@ function endFight(win) {
 
 function parkFx(fx, x, y, flip, life = 2.2) {
   if (!fx) return;
-  fxBag.push({ fx, x, y, flip, life });
+  const dur = fx.meta?.duration;
+  const capped = fx.meta?.loop
+    ? Math.min(life, 1.2)
+    : Math.min(life, (dur ?? life) + 0.2);
+  fxBag.push({ fx, x, y, flip, life: capped });
+  while (fxBag.length > FX_BAG_MAX) {
+    const old = fxBag.shift();
+    try { old.fx.stop?.(); } catch { /* ignore */ }
+  }
 }
 
 function releaseAttack() {
@@ -637,7 +816,7 @@ function releaseAttack() {
   if (!atk) return;
   if (atk.kind === "dash") state.px = clamp(attackFeetX(atk), FLOOR_L, FLOOR_R);
   else state.px = clamp(attackFeetX(atk), FLOOR_L, FLOOR_R);
-  if (atk.fx) parkFx(atk.fx, atk.originX, GROUND, atk.flip, 2.4);
+  if (atk.fx) parkFx(atk.fx, atk.originX, GROUND, atk.flip, 1.4);
   if (atk.charge) {
     atk.charge.stop();
     parkFx(atk.charge, atk.originX, GROUND, atk.flip, 0.45);
@@ -653,7 +832,7 @@ function spawnProjectile(atk) {
   const seed = (Math.random() * 1e6) | 0;
   if (c.muzzleFx) {
     parkFx(
-      createFx(c.muzzleFx, { x, y: GROUND, flip: face < 0, seed, height: -(c.shotY ?? -22) }),
+      combatFx(c.muzzleFx, { x, y: GROUND, flip: face < 0, seed, height: -(c.shotY ?? -22) }),
       x,
       GROUND,
       face < 0,
@@ -666,7 +845,7 @@ function spawnProjectile(atk) {
     spd: c.ballSpd || 420,
     face,
     conf: c,
-    fx: createFx(c.shotFx, {
+    fx: combatFx(c.shotFx, {
       x,
       y,
       flip: face < 0,
@@ -684,28 +863,35 @@ function spawnProjectile(atk) {
 }
 
 function spawnGroundStrike(atk) {
-  const tx = foeX();
   const c = atk.conf;
+  const atSelf = c.aoeAt === "self";
+  const tx = atSelf ? attackFeetX(atk) : foeX();
   const seed = (Math.random() * 1e6) | 0;
   atk.strikeX = tx;
   parkFx(
-    createFx(c.strikeFx, {
+    combatFx(c.strikeFx, {
       x: tx,
       y: GROUND,
       seed,
+      ...(c.chargePal ? { palette: c.chargePal } : {}),
       ...(c.strikeOpts || {}),
     }),
     tx,
     GROUND,
-    false,
+    atk.flip,
     c.strikeLife ?? 3,
   );
 }
 
 function applyGroundHit(atk) {
-  const tx = atk.strikeX ?? foeX();
-  const dir = Math.sign(tx - atk.originX) || (atk.flip ? -1 : 1);
-  tryHitFoe(atk.conf, { ignoreReach: true, dir, fromX: tx, shake: 2.6 });
+  const c = atk.conf;
+  const tx = atk.strikeX ?? (c.aoeAt === "self" ? attackFeetX(atk) : foeX());
+  if (c.aoeAt === "self" && Math.abs(foeX() - tx) > (c.aoeReach ?? 100)) {
+    state.shake = Math.max(state.shake, 1.2);
+    return;
+  }
+  const dir = Math.sign(foeX() - atk.originX) || (atk.flip ? -1 : 1);
+  tryHitFoe(c, { ignoreReach: true, dir, fromX: tx, shake: 2.6 });
   state.shake = Math.max(state.shake, 2.6);
 }
 
@@ -745,7 +931,7 @@ function startAttack(kind) {
       shotsFired: 0,
       fx: null,
       charge: conf.chargePal
-        ? createFx(spellCharge, {
+        ? combatFx(spellCharge, {
           x: state.px,
           y: GROUND,
           flip,
@@ -777,8 +963,16 @@ function startAttack(kind) {
       strikeX: null,
       fx: null,
       charge: conf.castFx
-        ? createFx(conf.castFx, { x: state.px, y: GROUND, flip, seed })
-        : null,
+        ? combatFx(conf.castFx, {
+          x: state.px,
+          y: GROUND,
+          flip,
+          seed,
+          ...(conf.chargePal ? { palette: conf.chargePal } : {}),
+        })
+        : conf.chargePal
+          ? combatFx(spellCharge, { x: state.px, y: GROUND, flip, seed, palette: conf.chargePal })
+          : null,
       hits: [],
       nh: 0,
     };
@@ -795,7 +989,7 @@ function startAttack(kind) {
     span,
     lock,
     projectile: false,
-    fx: createFx(mod, { x: state.px, y: GROUND, flip, seed }),
+    fx: combatFx(mod, { x: state.px, y: GROUND, flip, seed }),
     charge: null,
     hits: (mod.act?.hits ?? []).map((h) => ({ ...h })).sort((a, b) => a.t - b.t),
     nh: 0,
@@ -890,7 +1084,7 @@ function updateShots(dt) {
       tryHitFoe(s.conf, { ignoreReach: true, dir: s.face, fromX: s.x, shake: 2.0 });
       const by = GROUND + (s.boomY ?? 0);
       parkFx(
-        createFx(s.boomFx, {
+        combatFx(s.boomFx, {
           x: tx,
           y: by,
           seed: (Math.random() * 1e6) | 0,
@@ -1001,7 +1195,7 @@ function updateJump(dt) {
 }
 
 function airPose() {
-  const base = heroClass === "archer" ? IDLE_BOW : IDLE_SWORD;
+  const base = heroClass === "archer" ? IDLE_BOW : heroClass === "mage" ? IDLE_MAGE : IDLE_SWORD;
   const rising = state.vy > 40;
   return {
     ...base,
@@ -1016,7 +1210,7 @@ function airPose() {
 }
 
 function dodgePose() {
-  const base = heroClass === "archer" ? IDLE_BOW : IDLE_SWORD;
+  const base = heroClass === "archer" ? IDLE_BOW : heroClass === "mage" ? IDLE_MAGE : IDLE_SWORD;
   return {
     ...base,
     crouch: 6,
@@ -1152,7 +1346,9 @@ function paintPose(f, x, y, flip, pose, flash = false) {
   }
 }
 
-function drawGround(f) {
+const groundBake = new Uint32Array(VW * VH);
+const floorGlow = [];
+(function bakeGround() {
   for (let y = 0; y < VH; y++) {
     for (let x = 0; x < VW; x++) {
       const gy = y + ((x >> 4) & 1);
@@ -1160,13 +1356,19 @@ function drawGround(f) {
       let c = brick ? 0xff2a2434 : 0xff221c2a;
       if (y > GROUND) c = ((x + y) & 7) === 0 ? 0xff1a1420 : 0xff141018;
       else if (y > GROUND - 3) c = 0xff3a3248;
-      f.color[y * VW + x] = c;
+      groundBake[y * VW + x] = c;
     }
   }
   for (let x = FLOOR_L - 20; x < FLOOR_R + 20; x++) {
     if (x < 0 || x >= VW) continue;
-    f.light[(GROUND + 1) * VW + x] = 0xff182038;
+    floorGlow.push((GROUND + 1) * VW + x);
   }
+})();
+
+function drawGround(f) {
+  f.color.set(groundBake);
+  f.light.fill(0);
+  for (let i = 0; i < floorGlow.length; i++) f.light[floorGlow[i]] = 0xff182038;
 }
 
 function drawShadow(f, x, y, w = 12) {
@@ -1256,7 +1458,8 @@ function drawBag(f) {
 }
 
 function render() {
-  const f = clearFrame(frame);
+  // bake copies color; drawGround clears light — skip full clearFrame fill
+  const f = frame;
   drawGround(f);
 
   const sh = state.shake;
@@ -1336,6 +1539,7 @@ document.addEventListener("visibilitychange", () => {
 
 $("#class-sword").addEventListener("click", () => setHeroClass("sword"));
 $("#class-archer").addEventListener("click", () => setHeroClass("archer"));
+$("#class-mage").addEventListener("click", () => setHeroClass("mage"));
 $("#start-train").addEventListener("click", () => openSkillPicker("train"));
 $("#start-boss").addEventListener("click", () => openSkillPicker("boss"));
 $("#again").addEventListener("click", () => openSkillPicker(fight));
@@ -1359,9 +1563,19 @@ let last = performance.now();
 function loop(now) {
   const dt = Math.min(0.05, (now - last) / 1000);
   last = now;
-  if (mode === "skills") preview?.tick(dt);
-  update(dt);
-  render();
+  try {
+    if (mode === "skills") {
+      preview?.tick(dt);
+      // skills panel covers the stage — skip full combat raster
+    } else if (mode === "title" || mode === "over") {
+      // idle menus: no sim / no putImageData
+    } else {
+      update(dt);
+      render();
+    }
+  } catch (err) {
+    console.error(err);
+  }
   requestAnimationFrame(loop);
 }
 requestAnimationFrame(loop);

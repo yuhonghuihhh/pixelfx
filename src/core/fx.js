@@ -36,7 +36,9 @@ const isRamp = (v) => Array.isArray(v) && v.length > 0 && v.every((c) => typeof 
  * can index steps by number whatever a caller passes.
  */
 export function resolveOptions(meta, o = {}) {
-  const opts = { ...(meta.options ?? {}), ...o };
+  const opts = { ...(meta.options ?? {}) };
+  // skip undefined so callers can pass optional fields without wiping defaults
+  for (const [k, v] of Object.entries(o)) if (v !== undefined) opts[k] = v;
   for (const [k, def] of Object.entries(meta.options ?? {}))
     if (isRamp(def) && isRamp(o[k]) && o[k].length !== def.length) opts[k] = fit(o[k], def.length).map(toHex);
   if (meta.actor && !opts.actor) opts.actor = stockActor(meta.actor === 2 ? 2 : 1);
@@ -53,6 +55,8 @@ export function createFx(mod, o = {}) {
   const opts = resolveOptions(meta, o);
   const impl = mod.create ? mod.create(opts) : mod;
   const D = meta.duration ?? 1;
+  // gallery keeps 120 Hz; combat can pass simHz: 30/60 to cut particle spawn amplification
+  const simHz = Math.max(30, opts.simHz ?? 120);
   let t = 0, stopAt = Infinity;
   return {
     meta,
@@ -63,8 +67,8 @@ export function createFx(mod, o = {}) {
     update(dt) {
       t += dt;
       if (!impl.update) return;
-      // simulations step at 120 Hz or finer whatever the caller's frame rate, so they look the same everywhere
-      const n = Math.max(1, Math.ceil(dt * 120 - 1e-9));
+      // simulations step at simHz or finer whatever the caller's frame rate, so they look the same everywhere
+      const n = Math.max(1, Math.ceil(dt * simHz - 1e-9));
       for (let i = 0; i < n; i++) impl.update(dt / n, opts);
     },
     draw(frame, layer) {

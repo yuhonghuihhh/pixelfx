@@ -7,6 +7,15 @@ import {
 const ICON_W = 72, ICON_H = 44;
 const PREV_W = 280, PREV_H = 168;
 
+/** Place origin so actor casts stay left; pure VFX can sit centered / left for directional waves. */
+function placeX(mod, W) {
+  if (mod?.meta?.actor) return Math.floor(W * 0.28);
+  const size = mod?.meta?.size?.[0] ?? W;
+  const ox = mod?.meta?.origin?.[0] ?? size / 2;
+  if (ox < size * 0.35) return Math.floor(W * 0.16);
+  return Math.floor(W * 0.48);
+}
+
 /** @param {import('../src/core/index.js')} */
 export function renderSkillIcon(mod, seekT = 0.45, seed = 3) {
   const canvas = document.createElement("canvas");
@@ -16,10 +25,11 @@ export function renderSkillIcon(mod, seekT = 0.45, seed = 3) {
   const frame = createFrame(ICON_W, ICON_H);
   const img = ctx.createImageData(ICON_W, ICON_H);
   const feetY = ICON_H - 6;
-  const x = Math.floor(ICON_W * 0.32);
-  const act = createAct(mod, { x, y: feetY, seed });
+  const x = placeX(mod, ICON_W);
+  const act = createAct(mod, { x, y: feetY, seed, simHz: 30 });
   // scrub in small steps so hit-stops / chain FX still advance
-  const t = Math.max(0, Math.min(seekT, (mod.meta?.duration ?? 1) * 0.85));
+  const dur = mod.meta?.duration ?? 1;
+  const t = Math.max(0, Math.min(seekT, dur * (mod.meta?.loop ? 0.5 : 0.85)));
   const step = 1 / 30;
   for (let a = 0; a < t; a += step) act.update(Math.min(step, t - a));
   const f = clearFrame(frame);
@@ -51,7 +61,9 @@ export class SkillPreview {
 
   show(mod, seed = 7) {
     this.mod = mod;
-    this.inst = createAct(mod, { x: this.x, y: this.y, seed });
+    this.seed = seed;
+    this.x = placeX(mod, this.W);
+    this.inst = createAct(mod, { x: this.x, y: this.y, seed, simHz: 30 });
     this.acc = 0;
     this.wait = 0;
     this.render();
@@ -66,15 +78,16 @@ export class SkillPreview {
 
   tick(dt) {
     if (!this.inst || !this.mod) return;
-    const fps = this.mod.meta?.fps ?? 30;
-    const step = 1 / fps;
-    this.acc = Math.min(this.acc + dt, 0.2);
+    // preview at 20 fps is enough; cuts putImageData + heavy gallery draws
+    const step = 1 / 20;
+    this.acc = Math.min(this.acc + dt, 0.15);
     let moved = false;
     while (this.acc >= step) {
       this.acc -= step;
       if (this.inst.done()) {
         this.wait += step;
-        if (this.wait > 0.4) this.show(this.mod);
+        // longer gap before recreate — avoids GC spikes on short/loop FX
+        if (this.wait > 0.85) this.show(this.mod, this.seed ?? 7);
       } else {
         this.inst.update(step);
       }

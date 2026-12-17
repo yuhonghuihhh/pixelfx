@@ -148,9 +148,9 @@ body {
 .tips b { color: var(--accent); }
 .class-pick {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 10px;
-  width: min(100%, 420px);
+  width: min(100%, 560px);
   margin: 4px auto 0;
 }
 .class-card {
@@ -218,37 +218,67 @@ body {
 
 /* ---- skill picker ---- */
 .skills-panel {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
   align-content: stretch;
   justify-items: stretch;
   text-align: left;
-  gap: 10px;
-  padding: 14px 16px 12px;
+  gap: 8px;
+  padding: 12px 14px 10px;
   background: rgba(8, 6, 14, 0.94);
+  overflow: hidden;
 }
 .skills-panel h2 {
-  font-size: clamp(20px, 3.2vw, 28px);
+  font-size: clamp(18px, 2.6vw, 24px);
+}
+.skills-panel .tag {
+  font-size: 12px;
 }
 .skills-head {
   display: flex;
   justify-content: space-between;
   align-items: flex-start;
   gap: 12px;
+  flex-shrink: 0;
+}
+.skills-panel .title-actions {
+  margin-top: 0;
 }
 .skills-body {
   display: grid;
-  grid-template-columns: minmax(0, 1.15fr) minmax(180px, 0.85fr);
-  gap: 12px;
+  grid-template-columns: minmax(0, 1.2fr) minmax(200px, 0.9fr);
+  gap: 10px;
   min-height: 0;
-  flex: 1;
+  overflow: hidden;
 }
 .skills-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(100px, 1fr));
-  gap: 10px;
+  grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+  gap: 8px;
   align-content: start;
-  max-height: min(42vh, 320px);
+  min-height: 0;
+  height: 100%;
   overflow: auto;
   padding-right: 4px;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.skills-grid::-webkit-scrollbar {
+  display: none;
+}
+.skill-group {
+  grid-column: 1 / -1;
+  margin-top: 4px;
+  padding: 4px 2px 0;
+  font-size: 11px;
+  letter-spacing: 0.14em;
+  color: var(--muted);
+  border-top: 1px solid color-mix(in srgb, var(--line) 70%, transparent);
+}
+.skill-group:first-child {
+  margin-top: 0;
+  border-top: 0;
+  padding-top: 0;
 }
 .skill-card {
   appearance: none;
@@ -290,6 +320,11 @@ body {
   font-size: 13px;
   letter-spacing: 0.04em;
 }
+.skill-card .tag-chip {
+  font-size: 10px;
+  color: var(--muted);
+  letter-spacing: 0.06em;
+}
 .skill-card .badge {
   position: absolute;
   top: 4px;
@@ -306,19 +341,27 @@ body {
   text-align: center;
 }
 .skills-preview {
-  display: grid;
+  display: flex;
+  flex-direction: column;
   gap: 8px;
-  align-content: start;
+  min-height: 0;
+  height: 100%;
+  overflow: hidden;
   background: #100d16;
   border: 1px solid var(--line);
   border-radius: 8px;
   padding: 8px;
+  align-items: center;
 }
 #preview {
-  width: 100%;
-  height: auto;
-  aspect-ratio: 5 / 3;
+  /* width:auto + aspect-ratio so max-height shrinks width — never squash the bitmap */
   display: block;
+  width: auto;
+  max-width: 100%;
+  height: auto;
+  max-height: calc(100% - 3.6rem);
+  aspect-ratio: 280 / 168;
+  flex: 0 1 auto;
   image-rendering: pixelated;
   image-rendering: crisp-edges;
   background: #0a0910;
@@ -326,7 +369,10 @@ body {
 }
 .preview-meta {
   display: grid;
-  gap: 2px;
+  gap: 4px;
+  flex: 0 0 auto;
+  width: 100%;
+  text-align: left;
 }
 .preview-meta strong {
   font-size: 15px;
@@ -336,10 +382,15 @@ body {
   font-size: 12px;
   color: var(--muted);
   line-height: 1.45;
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 }
 .loadout {
   display: grid;
-  gap: 10px;
+  gap: 8px;
+  flex-shrink: 0;
 }
 .loadout-slots {
   display: grid;
@@ -351,8 +402,8 @@ body {
   border: 1px dashed color-mix(in srgb, var(--line) 80%, transparent);
   background: #120e18;
   border-radius: 6px;
-  min-height: 64px;
-  padding: 6px;
+  min-height: 52px;
+  padding: 4px;
   color: var(--muted);
   font: inherit;
   cursor: pointer;
@@ -419,8 +470,22 @@ body {
 
 @media (max-width: 720px) {
   #app { width: 98vw; }
-  .skills-body { grid-template-columns: 1fr; }
-  .skills-grid { max-height: 160px; }
+  .skills-body {
+    grid-template-columns: 1fr;
+    grid-template-rows: minmax(0, 1fr) auto;
+  }
+  .skills-preview {
+    height: auto;
+    max-height: none;
+    align-items: stretch;
+  }
+  #preview {
+    width: 100%;
+    max-width: 100%;
+    max-height: none;
+    height: auto;
+    aspect-ratio: 280 / 168;
+  }
   .hint { display: none; }
   .tips { font-size: 13px; }
   .dock-item { width: 56px; }

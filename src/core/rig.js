@@ -476,7 +476,14 @@ export function posed(pose) {
   const key = keyOf(pose);
   let r = CACHE.get(key);
   if (!r) {
-    if (CACHE.size > 6000) CACHE.clear();
+    // drop oldest half instead of wiping — full clear caused periodic multi-frame hitches
+    if (CACHE.size > 6000) {
+      let n = 0;
+      for (const k of CACHE.keys()) {
+        CACHE.delete(k);
+        if (++n >= 3000) break;
+      }
+    }
     CACHE.set(key, (r = render(pose)));
   }
   return r;
