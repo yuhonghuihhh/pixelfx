@@ -20,6 +20,8 @@ export const meta = {
     sparks: ["#fff3a6", "#ffe26b", "#ff8a2a", "#f2561d"],
     radius: 44,
     seed: 5,
+    // combat: false = dome only, no tracer hits / cracks / impact sparks
+    impact: true,
   },
 };
 
@@ -170,14 +172,14 @@ const glintAt = (S, q, r) => {
 
 function drawShell(p, t, o, C, near) {
   const R = o.radius, D = meta.duration, S = o.seed, ph = t / D, { near: N, far: F } = shell(R);
-  const ages = SHOTS.map((s) => since(t, s.t, D));
+  const ages = o.impact === false ? [] : SHOTS.map((s) => since(t, s.t, D));
   // the scan: a band of light climbing the dome once a loop
   const sk = clamp((ph - 0.72) / 0.26), scanLat = -0.2 + sk * 2, scanK = Math.sin(Math.PI * sk);
   for (const q of near ? N : F) {
     const ff = q.rim * q.rim;
     // the ripples: a front racing out over the sphere from each hit, the plates behind it still humming
     let rp = 0, hot = 0;
-    for (let i = 0; i < SHOTS.length; i++) {
+    for (let i = 0; i < ages.length; i++) {
       const s = SHOTS[i], age = ages[i];
       if (age >= 1) continue;
       const d = Math.acos(clamp(q.X * s.N[0] + q.Y * s.N[1] + q.Z * s.N[2], -1, 1)), f = 0.06 + 3.1 * age, k = (1 - age) * (s.big ? 1 : 0.7);
@@ -252,6 +254,10 @@ export function draw(p, t, o) {
   const C = fit(o.palette, 8), SP = fit(o.sparks, 4), R = o.radius, D = meta.duration, W = meta.size[0] - meta.origin[0];
   drawShell(p, t, o, C, true);
   drawFoot(p, t, C, R, true);
+  if (o.impact === false) {
+    p.glow(0, -R * 0.45, R * 1.3, C[3], 0.14);
+    return;
+  }
   for (const s of SHOTS) {
     const age = since(t, s.t, D), [hx, hy] = project(R, s.lon, s.lat), n = s.big ? 1 : 0.6;
     // the fractures: race out from the hit white-hot, then cool down the ramp and fade

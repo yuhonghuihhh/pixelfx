@@ -11,12 +11,12 @@ export const meta = {
   tags: ["arcane", "missile", "projectile", "homing", "volley", "magic", "directional", "one-shot"],
   size: [240, 116],
   origin: [26, 88],
-  duration: 1.75,
+  duration: 3.8,
   loop: false,
   fps: 30,
   bg: "ground",
   actor: 2,
-  options: { palette: PAL.arcane, seed: 3 },
+  options: { palette: PAL.arcane, seed: 3, toX: undefined, toY: undefined, count: undefined },
 };
 
 const OPEN = { ...READY, x: -3, crouch: 4, lean: 4, fx: 18, fy: -24, bx: -6, by: -22, ffx: 11, fbx: -9 };
@@ -53,12 +53,30 @@ export const act = {
 export function create(o) {
   const C = fit(o.palette, 8), R = new Rng(o.seed);
   const ps = new Particles({ rng: R, ground: () => 0, sparks: [WHITE, C[6], C[5], C[4]] }), lights = new Lights();
-  // each bolt leaves the hand on its own heading, then homes in harder and faster until it lands
+  // combat can fire a single bolt; gallery keeps the full volley
+  const count = Math.max(1, Math.min(N, o.count != null ? (o.count | 0) : N));
   const fan = [-1.05, 0.7, -0.5, 1.1, -1.4];
-  const bolts = fan.map((a, i) => {
-    a += R.range(-0.12, 0.12);
+  const aimX = () => (o.toX != null ? o.toX : TX);
+  const aimY = () => (o.toY != null ? o.toY : TY);
+  const bolts = Array.from({ length: count }, (_, i) => {
+    const a = count === 1
+      ? Math.atan2(aimY() - HY, aimX() - HX) + R.range(-0.12, 0.12)
+      : fan[i] + R.range(-0.12, 0.12);
     const sp = R.range(130, 165);
-    return { t0: 0.05 + i * 0.1, x: HX, y: HY, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, trail: [], hit: -1, on: false, tx: TX + R.range(-3, 3), ty: TY + R.range(-6, 6), tw: R.range(0, TAU), acc: 0 };
+    return {
+      t0: count === 1 ? 0.04 : 0.05 + i * 0.1,
+      x: HX,
+      y: HY,
+      vx: Math.cos(a) * sp,
+      vy: Math.sin(a) * sp,
+      trail: [],
+      hit: -1,
+      on: false,
+      tx: aimX() + R.range(-3, 3),
+      ty: aimY() + R.range(-6, 6),
+      tw: R.range(0, TAU),
+      acc: 0,
+    };
   });
   const pops = [];
   let t = 0;
@@ -122,19 +140,28 @@ export function create(o) {
   function lock(p) {
     const k = smooth(0, 0.22, t) * (1 - smooth(1.15, 1.45, t));
     if (k <= 0) return;
+    const lx = aimX(), ly = aimY();
     let kick = 0;
     for (const q of pops) kick = Math.max(kick, Math.exp(-(((t - q.t) / 0.06) ** 2)));
     const r = 9 + 10 * (1 - ease.outCubic(smooth(0, 0.22, t))) + 3 * kick, spin = t * 1.5;
     for (let i = 0; i < 4; i++) {
       const a0 = spin + (i * TAU) / 4 - 0.38;
-      for (let a = a0; a <= a0 + 0.76; a += 0.06) p.dot(TX + Math.cos(a) * r, TY + Math.sin(a) * r, kick > 0.4 ? WHITE : C[5], k);
+      for (let a = a0; a <= a0 + 0.76; a += 0.06) p.dot(lx + Math.cos(a) * r, ly + Math.sin(a) * r, kick > 0.4 ? WHITE : C[5], k);
     }
-    p.glow(TX, TY, 12, C[4], 0.2 * k);
+    p.glow(lx, ly, 12, C[4], 0.2 * k);
   }
 
   return {
     update(dt) {
       t += dt;
+      // combat: retarget live foe while bolts are still flying
+      const lx = aimX(), ly = aimY();
+      for (const b of bolts) {
+        if (b.hit < 0) {
+          b.tx = lx;
+          b.ty = ly;
+        }
+      }
       for (const b of bolts) {
         if (t < b.t0 || b.hit >= 0) continue;
         if (!b.on) {
@@ -154,9 +181,15 @@ export function create(o) {
           b.acc = 0;
           if (R.chance(0.6)) ps.spawn(P.MOTE, b.x, b.y, -b.vx * 0.08 + R.range(-25, 25), -b.vy * 0.08 + R.range(-25, 25), R.range(0.2, 0.4), R.chance(0.5) ? C[6] : C[5], 0.55);
         }
-        if (d < 3 || age > 1.3) {
+        // combat single bolts: only pop on arrival (no mid-air timeout = no range cap)
+        const maxFlight = count === 1 ? 3.6 : 1.3;
+        if (d < 5 || age > maxFlight) {
           b.hit = t;
           pops.push({ t, x: b.x, y: b.y });
+          // only flinch when the bolt actually reached the lock (not a timed-out midair pop)
+          if (d < 8) {
+            try { o.onImpact?.(); } catch { /* ignore */ }
+          }
           lights.add(b.x, b.y, 70, C[5], 0.9, 0.3);
           lights.add(b.x, b.y, 24, WHITE, 0.85, 0.09);
           for (let i = 0; i < 16; i++) {

@@ -14,7 +14,7 @@ export const meta = {
   loop: false,
   fps: 30,
   bg: "ground",
-  options: { palette: VOID, seed: 6 },
+  options: { palette: VOID, seed: 6, lite: false },
 };
 
 // the heart of the blast hangs above the floor; the sphere's radius; the beats of the choreography
@@ -55,8 +55,19 @@ function sphere(p, C, r, t, heat) {
   });
 }
 
+/** Cheap stand-in for the pixel shade sphere — keeps the look without freezing combat. */
+function sphereLite(p, C, r, heat) {
+  if (r < 0.6) return;
+  p.disc(0, Y, r, C[0]);
+  p.circle(0, Y, r + 0.5, heat > 0.7 ? WHITE : C[7]);
+  p.circle(0, Y, r * 0.55, C[2]);
+  p.glow(0, Y, r + 18 + 10 * heat, C[5], 0.35 + 0.25 * heat);
+  p.glow(0, Y - r * 0.35, r * 0.8, C[6], 0.2 * heat);
+}
+
 export function create(o) {
   const C = fit(o.palette, 8), R = new Rng(o.seed), floor = () => 0;
+  const lite = !!o.lite;
   const ps = new Particles({ rng: R, ground: floor, sparks: [WHITE, C[7], C[6], C[5]] });
   const embers = new Particles({ rng: R, ground: floor, sparks: [C[7], C[6], C[5], C[4]] });
   const puffs = new Puffs({
@@ -91,28 +102,29 @@ export function create(o) {
     rings.push({ r0: RS * 0.8, r1: 62, life: 0.3, max: 0.3, th: 1.6, hot: true, delay: 0.02 });
     rings.push({ r0: RS, r1: 124, life: 0.62, max: 0.62, th: 1.2, hot: false, delay: 0.07 });
     // shards of the void: big slivers tumbling out and raining onto the floor, fine splinters faster
-    for (let i = 0; i < 34; i++) {
-      const big = i < 20, a = R.range(0, TAU), [x, y] = rim(a, RS * 0.7), sp = big ? R.range(80, 170) : R.range(130, 220);
+    const nShard = lite ? 6 : 34, nSpark = lite ? 14 : 84, nEmber = lite ? 0 : 28, nSoot = lite ? 5 : 24;
+    for (let i = 0; i < nShard; i++) {
+      const big = i < (lite ? 6 : 20), a = R.range(0, TAU), [x, y] = rim(a, RS * 0.7), sp = big ? R.range(80, 170) : R.range(130, 220);
       bits.add({ kind: B.SHARD, x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - R.range(40, 110), g: 0.75, drag: big ? 1.3 : 1.7, bounce: 0.35, life: R.range(1.6, 2.6), a: R.range(0, TAU), va: R.range(-16, 16), s: big ? R.range(6, 11) : R.range(3, 4.5) });
     }
-    for (let i = 0; i < 84; i++) {
+    for (let i = 0; i < nSpark; i++) {
       const a = R.range(0, TAU), [x, y] = rim(a, RS * 0.8), sp = R.range(120, 235);
       ps.spawn(P.SPARK, x, y, Math.cos(a) * sp, Math.sin(a) * sp - 50, R.range(0.2, 0.7));
     }
-    for (let i = 0; i < 28; i++) {
+    for (let i = 0; i < nEmber; i++) {
       const a = R.range(0, TAU), [x, y] = rim(a, RS * 0.9), sp = R.range(30, 130);
       embers.spawn(P.EMBER, x, y, Math.cos(a) * sp, Math.sin(a) * sp - 40, R.range(1.3, 2.5));
     }
-    for (let i = 0; i < 24; i++) {
+    for (let i = 0; i < nSoot; i++) {
       const a = R.range(0, TAU), [x, y] = rim(a, RS * 0.9), sp = R.range(15, 70);
       puffs.spawn(PK.SOOT, x, y, Math.cos(a) * sp, Math.sin(a) * sp * 0.8 - 14, R.range(2, 2.8), R.range(7, 12), R.range(0.02, 0.3));
     }
     // the shock flattens on the floor and shoves smoke out along it
-    for (let i = 0; i < 12; i++) {
+    for (let i = 0; i < (lite ? 4 : 12); i++) {
       const s = i % 2 ? 1 : -1;
       puffs.spawn(PK.SOOT, s * R.range(10, 40), -R.range(2, 5), s * R.range(50, 120), -R.range(0, 10), R.range(1.6, 2.4), R.range(5, 9), R.range(0.08, 0.2));
     }
-    for (let i = 0; i < 10; i++) {
+    for (let i = 0; i < (lite ? 4 : 10); i++) {
       const a = -Math.PI / 2 + R.range(-1.6, 1.6), [x, y] = rim(a, RS), sp = R.range(30, 80);
       puffs.spawn(PK.FLAME, x, y, Math.cos(a) * sp, Math.sin(a) * sp - 30, R.range(0.3, 0.6), R.range(2, 3.6), 0, R.chance(0.5));
     }
@@ -155,20 +167,21 @@ export function create(o) {
       // the charge: motes swirl in from all round, streaks shoot straight at the core, darkness gathers
       if (t < REL - 0.06) {
         const k = t / REL;
-        for (acc += dt * (90 + 150 * k); acc > 1; acc--) {
+        acc += dt * ((lite ? 28 : 90) + (lite ? 40 : 150) * k);
+        for (let n = Math.min(lite ? 3 : 8, acc | 0); n--; acc--) {
           const a = R.range(0, TAU), D = R.range(36, 84), x = Math.cos(a) * D, y = Math.min(-3, Y + Math.sin(a) * D), vt = R.range(50, 110), vi = R.range(10, 40);
           ps.spawn(P.MOTE, x, y, -Math.sin(a) * vt - Math.cos(a) * vi, Math.cos(a) * vt - Math.sin(a) * vi, 0.9, R.pick([WHITE, C[6], C[6], C[5]]), R.range(0.7, 1.2));
         }
-        if (R.chance(0.75)) {
+        if (R.chance(lite ? 0.35 : 0.75)) {
           const a = R.range(0, TAU), D = R.range(28, 70), T = R.range(0.18, 0.28), v = (D * 3) / (Math.exp(3 * T) - 1);
           ps.spawn(P.STREAK, Math.cos(a) * D, Y + Math.sin(a) * D, -Math.cos(a) * v, -Math.sin(a) * v, T, R.chance(0.5) ? C[7] : C[6]);
         }
-        if (t < REL - 0.2 && R.chance(0.16)) {
+        if (!lite && t < REL - 0.2 && R.chance(0.16)) {
           const a = R.range(0, TAU), D = R.range(34, 60);
           puffs.spawn(PK.SOOT, Math.cos(a) * D, Y + Math.sin(a) * D, -Math.sin(a) * 40, Math.cos(a) * 40, R.range(0.6, 0.9), R.range(3, 6));
         }
-        attract(ps.list, 0, Y, 2.2e6 * (0.3 + k), 110, 0.55, 2.5, dt, (q) => (q.k === P.MOTE ? 1 : 0), 420);
-        attract(puffs.list, 0, Y, 1.2e6 * (0.3 + k), 90, 0.7, 4, dt, () => 1, 160);
+        attract(ps.list, 0, Y, 2.2e6 * (0.3 + k), lite ? 70 : 110, 0.55, 2.5, dt, (q) => (q.k === P.MOTE ? 1 : 0), lite ? 180 : 420);
+        if (!lite) attract(puffs.list, 0, Y, 1.2e6 * (0.3 + k), 90, 0.7, 4, dt, () => 1, 160);
       }
       if (t >= REL && !released) {
         released = true;
@@ -177,19 +190,20 @@ export function create(o) {
       // the sphere burns: flame licks off its rim, the odd spark and ember
       if (released && t < BURN) {
         const sr = sphereR(t);
-        for (acc += dt * 34; acc > 1; acc--) {
+        acc += dt * (lite ? 12 : 34);
+        for (let n = Math.min(lite ? 2 : 6, acc | 0); n--; acc--) {
           const a = -Math.PI / 2 + R.gauss() * 1.1, [x, y] = rim(a, sr + 1), sp = R.range(10, 35);
           puffs.spawn(PK.FLAME, x, y, Math.cos(a) * sp, Math.sin(a) * sp - R.range(10, 30), R.range(0.25, 0.45), R.range(1.2, 2.2), 0, R.chance(0.2));
         }
-        if (R.chance(dt * 10)) {
+        if (R.chance(dt * (lite ? 4 : 10))) {
           const a = -Math.PI / 2 + R.range(-1.4, 1.4), [x, y] = rim(a, sr * 0.9);
           puffs.spawn(PK.SOOT, x, y, Math.cos(a) * 20, -R.range(15, 35), R.range(1.2, 1.7), R.range(5, 9));
         }
-        if (R.chance(dt * 8)) {
+        if (R.chance(dt * (lite ? 3 : 8))) {
           const a = R.range(0, TAU), [x, y] = rim(a, sr), sp = R.range(110, 200);
           ps.spawn(P.SPARK, x, y, Math.cos(a) * sp, Math.sin(a) * sp - 40, R.range(0.2, 0.5));
         }
-        if (R.chance(dt * 7)) {
+        if (!lite && R.chance(dt * 7)) {
           const a = -Math.PI / 2 + R.range(-1.2, 1.2), [x, y] = rim(a, sr);
           embers.spawn(P.EMBER, x, y, Math.cos(a) * 30, -R.range(20, 50), R.range(0.9, 1.6));
         }
@@ -210,11 +224,12 @@ export function create(o) {
         pop();
       }
       // the shock reaches the floor: dust rolls out under the ring
-      for (const r of rings) {
+      if (!lite) for (const r of rings) {
         if (r.delay > 0 || !r.hot || r.th < 3) continue;
         const rr = r.r0 + (r.r1 - r.r0) * (1 - Math.pow(r.life / r.max, 3)), rf = rr > -Y ? Math.sqrt(rr * rr - Y * Y) : 0;
         if (rf > 0)
-          for (dustAcc += dt * 60; dustAcc > 1; dustAcc--) {
+          dustAcc += dt * 60;
+          for (let n = Math.min(6, dustAcc | 0); n--; dustAcc--) {
             const s = R.sign();
             ps.spawn(P.DUST, s * rf + R.range(-2, 2), -R.range(1, 3), s * R.range(20, 50), -R.range(4, 14), R.range(0.4, 0.8), mix(C[2], C[3], R.next()), R.range(1.5, 3));
           }
@@ -261,6 +276,7 @@ export function create(o) {
         cr = coreR(t) * beat;
         ringFast(p, 0, Y, ring, 1, q > 0.7 ? C[6] : C[5], 0.2 + 0.7 * q);
         if (t > REL - 0.07) p.circle(0, Y, 1.6, WHITE);
+        else if (lite) sphereLite(p, C, cr, 0.3 + 0.3 * q);
         else sphere(p, C, cr, t, 0.3 + 0.3 * q);
         halo(p, 0, Y, cr, cr + 14 + 30 * q, C[5], (0.45 + 0.7 * q) * beat);
         p.glow(0, Y, 60 + 30 * q, C[4], 0.12 + 0.3 * q);
@@ -281,9 +297,10 @@ export function create(o) {
         ringFast(p, 0, Y, rr, th, (v) => (r.hot ? (v > 0.6 ? WHITE : v > 0.3 ? C[6] : C[5]) : v > 0.5 ? C[5] : C[4]), (v, g) => (Y + Math.sin(g) * rr > 0.5 ? 0 : Math.min(1, q * 1.6)));
         if (r.hot) ringLight(p, 0, Y, rr, 4, C[5], 0.4 * q, (x, y) => y < 0.5);
       }
-      sphere(p, C, sr, t, t < BURN ? 1 : 1 + 0.5 * clamp((t - BURN) / (POP - BURN)));
+      if (lite) sphereLite(p, C, sr, t < BURN ? 1 : 1 + 0.5 * clamp((t - BURN) / (POP - BURN)));
+      else sphere(p, C, sr, t, t < BURN ? 1 : 1 + 0.5 * clamp((t - BURN) / (POP - BURN)));
       // the black star, burning at the edge where its arms leave the flash
-      const star = L > 0 ? blackStar(Y, L, starRot(t), 0.5, 0.4) : null;
+      const star = !lite && L > 0 ? blackStar(Y, L, starRot(t), 0.5, 0.4) : null;
       if (star) {
         const age = t - REL, fr = age < 0.12 ? 36 * (1 - 0.3 * (age / 0.12)) + 1.5 : 0, cut = Math.max(fr, sr);
         star.draw(p, C[0], age < 0.1 ? C[5] : C[4], (x, y) => x * x + (y - Y) ** 2 < cut * cut);
@@ -291,7 +308,7 @@ export function create(o) {
       puffs.draw(p, PK.FLAME);
       for (const b of bits.list) shard(p, b, C, 0, Y, Math.min(1, k) * 0.9);
       ps.draw(p, "front");
-      embers.draw(p, "front");
+      if (!lite) embers.draw(p, "front");
       // the pop as it goes: a glint and a last hard light
       const pu = (t - POP) / 0.2;
       if (pu >= 0 && pu < 1) sparkle(p, 0, Y, 12 * (1 - pu), C[6], C[5], 0.7 * (1 - pu));
@@ -305,9 +322,11 @@ export function create(o) {
         p.glow(0, Y, sr + 54, C[4], 0.5 * flick * Math.min(1, k));
       }
       // black takes its light back: the sphere and the core, then the star's own cells
-      const B0 = Math.max(sr, cr) + 1;
-      if (B0 > 2) unlight(p, -B0, Y - B0, B0, Y + B0, (x, y) => x * x + (y - Y) ** 2 < (Math.max(sr, cr) - 0.5) ** 2);
-      if (star) star.unlight(p);
+      if (!lite) {
+        const B0 = Math.max(sr, cr) + 1;
+        if (B0 > 2) unlight(p, -B0, Y - B0, B0, Y + B0, (x, y) => x * x + (y - Y) ** 2 < (Math.max(sr, cr) - 0.5) ** 2);
+        if (star) star.unlight(p);
+      }
     },
   };
 }

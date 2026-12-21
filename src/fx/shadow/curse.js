@@ -171,9 +171,10 @@ export function create(o) {
         broke = true;
         // the skull breaks: chunks of bone tumble and bounce, grit rains, dust and the last of the fire rise
         for (let i = 0; i < 24; i++) {
-          let x, y;
+          let x, y, tries = 0;
           do (x = R.range(-8.5, 8.5)), (y = R.range(-9, 9));
-          while (!inSkull(Math.floor(x + SW / 2), Math.floor(y + SH / 2)));
+          while (++tries < 40 && !inSkull(Math.floor(x + SW / 2), Math.floor(y + SH / 2)));
+          if (tries >= 40) continue;
           bits.add({ kind: B.CHUNK, x, y: SY + y, vx: x * R.range(2.5, 6) + R.range(-12, 12), vy: R.range(-70, 10), g: 0.85, drag: 0.4, bounce: 0.35, life: R.range(0.8, 1.2), a: R.range(0, TAU), va: R.range(-14, 14), s: R.range(1, 2.4), ramp: [K[0], K[1], K[2], K[3], K[4]] });
         }
         for (let i = 0; i < 26; i++) ps.spawn(P.GRIT, R.range(-7, 7), SY + R.range(-8, 8), R.range(-32, 32), R.range(-60, 20), R.range(0.8, 1.3), R.pick([K[2], K[3], K[3], K[4]]), R.chance(0.3) ? 2 : 1);

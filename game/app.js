@@ -19,6 +19,12 @@ import * as quake from "../src/fx/nature/quake.js";
 import * as rootSnare from "../src/fx/nature/root-snare.js";
 import * as spellCharge from "../src/fx/arcane/spell-charge.js";
 import * as starFall from "../src/fx/arcane/star-fall.js";
+import * as arcaneBeam from "../src/fx/arcane/arcane-beam.js";
+import * as arcaneMissiles from "../src/fx/arcane/arcane-missiles.js";
+import * as arcaneOrb from "../src/fx/arcane/arcane-orb.js";
+import * as manaBurst from "../src/fx/arcane/mana-burst.js";
+import * as runeCircle from "../src/fx/arcane/rune-circle.js";
+import * as magicCircleCast from "../src/fx/arcane/magic-circle-cast.js";
 import * as fireball from "../src/fx/fire/fireball.js";
 import * as flamePillar from "../src/fx/fire/flame-pillar.js";
 import * as fireBreath from "../src/fx/fire/fire-breath.js";
@@ -29,6 +35,8 @@ import * as smallBoom from "../src/fx/explosions/small-explosion.js";
 import * as iceLance from "../src/fx/ice/ice-lance.js";
 import * as frostNova from "../src/fx/ice/frost-nova.js";
 import * as iceSpikes from "../src/fx/ice/ice-spikes.js";
+import * as blizzardVortex from "../src/fx/ice/blizzard-vortex.js";
+import * as freezeFx from "../src/fx/ice/freeze.js";
 import * as snowBurst from "../src/fx/ice/snowflake-burst.js";
 import * as smite from "../src/fx/holy/smite.js";
 import * as holyPillar from "../src/fx/holy/holy-pillar.js";
@@ -38,8 +46,14 @@ import * as chainLightning from "../src/fx/lightning/chain-lightning.js";
 import * as thunderclap from "../src/fx/lightning/thunderclap.js";
 import * as ballLightning from "../src/fx/lightning/ball-lightning.js";
 import * as stormCloud from "../src/fx/lightning/storm-cloud.js";
+import * as forceField from "../src/fx/scifi/force-field.js";
 import * as hitSpark from "../src/fx/impacts/hit-spark.js";
+import * as eyeballCritter from "../src/fx/critters/eyeball.js";
 import * as slimeCritter from "../src/fx/critters/slime.js";
+import * as jellyfishCritter from "../src/fx/critters/jellyfish.js";
+import * as boulder from "../src/fx/nature/boulder.js";
+import * as acidSplash from "../src/fx/nature/acid-splash.js";
+import * as implosion from "../src/fx/explosions/implosion.js";
 
 const VW = 640, VH = 360;
 const GROUND = 292;
@@ -63,8 +77,8 @@ canvas.height = VH;
 const frame = createFrame(VW, VH);
 const img = ctx.createImageData(VW, VH);
 /** Combat FX run at 60 Hz sim — gallery default 120 Hz over-spawns particles and hitchs. */
-const COMBAT_FX = { simHz: 60 };
-const FX_BAG_MAX = 5;
+const COMBAT_FX = { simHz: 30 };
+const FX_BAG_MAX = 8;
 function combatFx(mod, o = {}) {
   return createFx(mod, { ...COMBAT_FX, ...o });
 }
@@ -108,7 +122,7 @@ let pendingFight = "train";
 let focusSkill = null;
 
 function isMageKit(id = heroClass) {
-  return id === "mage" || id === "storm";
+  return id === "mage" || id === "storm" || id === "arcane";
 }
 
 function walkCycle() {
@@ -128,8 +142,8 @@ const state = {
   facing: 1,
   moving: false,
   walkT: 0,
-  hp: 100,
-  hpMax: 100,
+  hp: 120,
+  hpMax: 120,
   iFrames: 0,
   attack: null,
   dodgeT: 0,
@@ -138,6 +152,8 @@ const state = {
   shake: 0,
   bannerT: 0,
   time: 0,
+  iceStacks: 0,
+  freezeT: 0,
 };
 
 function onGround() {
@@ -146,13 +162,15 @@ function onGround() {
 
 function tryJump() {
   if (mode !== "play" || !onGround()) return;
-  if (state.attack || state.dodgeT > 0) return;
+  if (state.freezeT > 0 || state.dodgeT > 0) return;
+  if (state.attack && !state.attack.conf?.moveFree) return;
   state.vy = JUMP_SPD;
   state.py = Math.max(state.py, 0.01);
 }
 
 function tryDodge() {
   if (mode !== "play") return;
+  if (state.freezeT > 0) return;
   if (state.dodgeT > 0 || state.dodgeCd > 0) return;
   const mx = readMove();
   const dir = mx !== 0 ? mx : state.facing;
@@ -177,6 +195,31 @@ function playerFeetY() {
 const fxBag = [];
 /** Homing projectiles (fireball etc). */
 const shots = [];
+/** Lingering burn DoT on the current foe (train dummy / boss). */
+const foeBurn = { t: 0, every: 0.35, acc: 0, dmg: 4 };
+
+function applyFoeBurn(conf) {
+  if (!conf?.burnLife) return;
+  foeBurn.t = Math.max(foeBurn.t, conf.burnLife);
+  foeBurn.every = conf.burnEvery ?? 0.35;
+  foeBurn.dmg = conf.burnDmg ?? Math.max(3, ((conf.dmg ?? 6) / 2) | 0);
+  foeBurn.acc = Math.min(foeBurn.acc, foeBurn.every * 0.5);
+}
+
+function updateFoeBurn(dt) {
+  if (foeBurn.t <= 0) return;
+  foeBurn.t -= dt;
+  foeBurn.acc += dt;
+  let ticks = 0;
+  while (foeBurn.acc >= foeBurn.every && ticks < 3) {
+    foeBurn.acc -= foeBurn.every;
+    ticks++;
+    tryHitFoe(
+      { dmg: foeBurn.dmg, push: 0.35, straw: 3 },
+      { ignoreReach: true, shake: 0.9 },
+    );
+  }
+}
 
 /** Training dummy (pixelfx straw Target). */
 let dummy = new Target(0, 7);
@@ -185,28 +228,612 @@ const train = {
   hits: 0,
 };
 
-/** Boss is the critter itself — one slime, no adds. */
+/** Boss is the floating eyeball — multi-skill kit with ground telegraphs. */
 const boss = {
   x: 480,
   facing: -1,
-  hp: 200,
-  hpMax: 200,
+  hp: 220,
+  hpMax: 220,
   phase: "idle",
   t: 0,
   hitFlash: 0,
   hitCd: 0,
-  name: "史莱姆",
+  name: "眼球",
   fx: null,
+  aimX: null,
+  warn: 0,
+  skill: null,
+  lastSkill: null,
+  windDur: 1,
+  recoverDur: 1.2,
+  /** false once the death FX swallows the body */
+  visible: true,
+  /** death → next-stage handshake id */
+  deathGen: 0,
+  /** dungeon | stars */
+  bg: "dungeon",
+  /** blocks life-steal casts while > 0 */
+  stealCd: 0,
 };
 
+/** Current Boss stage (1-based). Death advances to the next gate. */
+let bossStage = 1;
+
+/** Active form from BOSS_FORMS (creature + skill kit + bg). */
+let bossForm = null;
+
+const BOSS_COUNT = 3;
+
+function bossDisplayName() {
+  return `第${bossStage}/${BOSS_COUNT}关 · ${boss.name}`;
+}
+
+function bossDmg(base) {
+  const mul = bossForm?.dmgMul ?? 1;
+  return Math.max(1, Math.round(base * mul));
+}
+
+// Exactly 3 bosses: easy → mid → brutal final. VFX stay off mage kits.
+const BOSS_FORMS = [
+  {
+    // 1: tutorial pressure — low HP, one slow telegraphed skill
+    name: "史莱姆",
+    bg: "stars",
+    hp: 100,
+    idleGap: 2.1,
+    dmgMul: 0.65,
+    contact: 3,
+    healNext: 45,
+    critter: slimeCritter,
+    critterOpts: { hop: 18 },
+    deathPal: ["#061412", "#0b2f2b", "#12594a", "#1f8f4f", "#47c752", "#a6f06a", "#f0ffd2", "#ffffff"],
+    skills: {
+      acid: { wind: 2.4, recover: 2.0, close: 0.55, mid: 0.4, far: 0.25, label: "酸液" },
+    },
+  },
+  {
+    // 2: two skills, readable winds
+    name: "眼球",
+    bg: "stars",
+    hp: 210,
+    idleGap: 1.45,
+    dmgMul: 1.0,
+    contact: 5,
+    healNext: 30,
+    critter: eyeballCritter,
+    critterOpts: { hover: 42 },
+    deathPal: ["#06140c", "#0c2a14", "#1a4820", "#2a6a28", "#3fae3a", "#9be05a", "#e8ffb0", "#ffffff"],
+    skills: {
+      boulder: { wind: 2.05, recover: 1.55, close: 0.2, mid: 0.45, far: 0.5, label: "巨石" },
+      spike: { wind: 1.75, recover: 1.25, close: 0.55, mid: 0.35, far: 0.2, label: "地刺" },
+    },
+  },
+  {
+    // 3: final 水母 — shadow kit, fat HP, fast cadence (short FX lives to avoid freezes)
+    name: "水母",
+    bg: "stars",
+    hp: 520,
+    idleGap: 0.7,
+    dmgMul: 1.55,
+    contact: 9,
+    healNext: 0,
+    /** jellyfish origin sits high in the sprite — lift so tentacles hang to the floor */
+    yOff: -52,
+    critter: jellyfishCritter,
+    critterOpts: {},
+    deathPal: ["#151a3d", "#212f6b", "#2c58aa", "#3a8bd8", "#62c8f4", "#a6ecff", "#dcfbff", "#ffffff"],
+    // Ice kit: spear / spikes / vortex — no icicle fall.
+    skills: {
+      lance: { wind: 1.35, recover: 0.85, close: 0.2, mid: 0.4, far: 0.55, label: "冰枪" },
+      // long wind so the red strip reads clearly before spikes erupt
+      spikes: { wind: 2.35, recover: 1.25, close: 0.5, mid: 0.35, far: 0.25, label: "冰刺" },
+      vortex: { wind: 1.85, recover: 1.35, close: 0.4, mid: 0.4, far: 0.3, label: "暴风雪漩涡" },
+    },
+  },
+];
+
+function currentBossForm() {
+  return BOSS_FORMS[clamp(bossStage - 1, 0, BOSS_FORMS.length - 1)];
+}
+
+function applyBossForm() {
+  bossForm = currentBossForm();
+  boss.name = bossForm.name;
+  boss.bg = bossForm.bg;
+  boss.hpMax = bossForm.hp;
+  boss.hp = bossForm.hp;
+}
+
+function bossFeetY() {
+  return GROUND + (bossForm?.yOff ?? 0);
+}
+
 function makeBossFx() {
-  return combatFx(slimeCritter, {
+  const form = bossForm || currentBossForm();
+  return combatFx(form.critter, {
     x: boss.x,
-    y: GROUND,
+    y: bossFeetY(),
     flip: true,
     seed: (Math.random() * 1e6) | 0,
-    hop: 28,
+    ...(form.critterOpts || {}),
   });
+}
+
+function bossBand(dist) {
+  if (dist < 90) return "close";
+  if (dist < 200) return "mid";
+  return "far";
+}
+
+function pickBossSkill(dist) {
+  const kit = (bossForm || currentBossForm()).skills;
+  const band = bossBand(dist);
+  const ids = Object.keys(kit);
+  let total = 0;
+  const weights = ids.map((id) => {
+    let w = kit[id][band];
+    if (id === boss.lastSkill) w *= 0.15;
+    // life-steal stays almost off the table while on cooldown
+    if (id === "steal" && (boss.stealCd ?? 0) > 0) w = 0;
+    total += w;
+    return w;
+  });
+  if (total <= 0) return ids.find((id) => id !== "steal") || ids[0];
+  let r = Math.random() * total;
+  for (let i = 0; i < ids.length; i++) {
+    r -= weights[i];
+    if (r <= 0) return ids[i];
+  }
+  return ids[ids.length - 1];
+}
+
+function lockBossAim() {
+  boss.facing = state.px >= boss.x ? 1 : -1;
+  boss.aimX = clamp(state.px, FLOOR_L + 24, FLOOR_R - 24);
+  boss.warn = 0;
+  boss.warnY = GROUND - 28; // chest-height IR / spear lane
+  if (boss.skill === "lance") {
+    // full-screen straight shot — no range cap
+    boss.warnX0 = boss.x;
+    boss.warnX1 = boss.facing >= 0 ? FLOOR_R + 20 : FLOOR_L - 20;
+  } else if (boss.skill === "spikes") {
+    // long floor strip toward the locked aim (still readable as a lane)
+    const reach = clamp(Math.abs(boss.aimX - boss.x) + 48, 140, 280);
+    boss.warnX0 = boss.x;
+    boss.warnX1 = boss.x + boss.facing * reach;
+  } else {
+    boss.warnX0 = boss.x;
+    boss.warnX1 = boss.aimX;
+  }
+}
+
+/** Stack ice hits → freeze (no snowburst VFX). */
+function noteIceHit() {
+  if (state.freezeT > 0) return;
+  state.iceStacks = (state.iceStacks || 0) + 1;
+  if (state.iceStacks < 3) return;
+  state.iceStacks = 0;
+  applyPlayerFreeze(2.2);
+}
+
+function applyPlayerFreeze(dur = 2.2) {
+  state.freezeT = dur;
+  if (state.attack) releaseAttack();
+  state.vy = 0;
+  // gallery freeze block stuck on the player
+  parkFx(
+    combatFx(freezeFx, {
+      x: state.px,
+      y: playerFeetY(),
+      seed: (Math.random() * 1e6) | 0,
+      simHz: 24,
+    }),
+    state.px,
+    playerFeetY(),
+    state.facing < 0,
+    dur + 0.4,
+    { uncap: true, stickCaster: true },
+  );
+  showBanner("冻结", 0.9);
+  state.shake = Math.max(state.shake, 2.4);
+}
+
+function hurtAtAim(dmg, radius = 40) {
+  if (boss.aimX == null) return;
+  if (Math.abs(state.px - boss.aimX) < radius) hurtPlayer(bossDmg(dmg));
+  state.shake = Math.max(state.shake, 1.8);
+}
+
+function healBoss(amount) {
+  if (amount <= 0 || boss.phase === "dead") return 0;
+  const before = boss.hp;
+  boss.hp = Math.min(boss.hpMax, boss.hp + amount);
+  const gained = boss.hp - before;
+  if (gained > 0) syncHud();
+  return gained;
+}
+
+/** Damage the player and return the HP actually taken (0 if blocked / i-frames). */
+function drainPlayer(dmg) {
+  if (fight === "train") return 0;
+  if (state.iFrames > 0 || mode !== "play") return 0;
+  if (activeShield()) {
+    state.shake = Math.max(state.shake, 1.4);
+    keepBossOutsideShield();
+    return 0;
+  }
+  const taken = Math.min(state.hp, Math.max(0, dmg | 0));
+  if (taken <= 0) return 0;
+  state.hp -= taken;
+  state.iFrames = 0.95;
+  state.shake = Math.max(state.shake, 2.8);
+  syncHud();
+  if (state.hp <= 0) {
+    showBanner("倒下", 1.2);
+    setTimeout(() => { if (mode === "play") endFight(false); }, 800);
+  }
+  return taken;
+}
+
+/**
+ * Custom life-drain: orbs rip out of the player and fly into the jellyfish.
+ * Heal is capped low; cast rate is gated by stealCd + tiny pick weights.
+ */
+function spawnBossLifeSteal() {
+  boss.facing = state.px >= boss.x ? 1 : -1;
+  boss.stealCd = 8.5;
+  clearBossAtkFx();
+  // light drain — only a fraction returns as heal, hard-capped
+  const taken = drainPlayer(bossDmg(10));
+  if (taken <= 0) return;
+  const healTotal = Math.min(8, Math.max(1, Math.ceil(taken * 0.28)));
+  const n = 5;
+  const orbs = Array.from({ length: n }, (_, i) => ({
+    delay: 0.02 + i * 0.06,
+    u: 0,
+    arrived: false,
+    jx: (Math.random() - 0.5) * 14,
+    jy: (Math.random() - 0.5) * 16 - 6,
+    heal: i < n - 1 ? Math.floor(healTotal / n) : healTotal - Math.floor(healTotal / n) * (n - 1),
+  }));
+  while (fxBag.length >= FX_BAG_MAX) {
+    const old = fxBag.shift();
+    try { old.fx?.stop?.(); } catch { /* ignore */ }
+  }
+  fxBag.push({
+    kind: "lifeDrain",
+    bossAtk: true,
+    life: 1.35,
+    age: 0,
+    orbs,
+    fx: null,
+  });
+  state.shake = Math.max(state.shake, 2.0);
+}
+
+function updateLifeDrain(bag, dt) {
+  bag.age += dt;
+  const fromX = state.px;
+  const fromY = playerFeetY() - 26;
+  const toX = boss.x;
+  const toY = bossFeetY() - 18;
+  for (const o of bag.orbs) {
+    if (bag.age < o.delay || o.arrived) continue;
+    o.u = Math.min(1, o.u + dt / 0.52);
+    if (o.u >= 1) {
+      o.arrived = true;
+      healBoss(o.heal);
+      boss.hitFlash = Math.max(boss.hitFlash, 0.1);
+    }
+  }
+  bag.fromX = fromX;
+  bag.fromY = fromY;
+  bag.toX = toX;
+  bag.toY = toY;
+}
+
+function drawLifeDrain(f, bag) {
+  const fromX = bag.fromX ?? state.px;
+  const fromY = bag.fromY ?? playerFeetY() - 26;
+  const toX = bag.toX ?? boss.x;
+  const toY = bag.toY ?? bossFeetY() - 18;
+  // wound bloom on the player
+  const wound = Math.max(0, 1 - bag.age / 0.55);
+  if (wound > 0.05) {
+    const wr = (5 + bag.age * 10) | 0;
+    for (let dy = -wr; dy <= wr; dy++) {
+      for (let dx = -wr; dx <= wr; dx++) {
+        if (dx * dx + dy * dy > wr * wr) continue;
+        const px = (fromX + dx) | 0, py = (fromY + dy) | 0;
+        if (px < 0 || py < 0 || px >= VW || py >= VH) continue;
+        const a = (90 * wound * (1 - Math.hypot(dx, dy) / (wr + 0.01))) | 0;
+        const i = py * VW + px;
+        if (a > (f.color[i] >>> 24)) f.color[i] = (a << 24) | 0x001828c8;
+        f.light[i] = (f.light[i] & 0xffffff00) | Math.min(255, (f.light[i] & 255) + ((50 * wound) | 0));
+      }
+    }
+  }
+  for (const o of bag.orbs) {
+    if (bag.age < o.delay || o.arrived) continue;
+    const e = o.u * o.u * (3 - 2 * o.u); // smoothstep
+    const arc = Math.sin(o.u * Math.PI) * 22;
+    const x = fromX + (toX - fromX) * e + o.jx * (1 - e);
+    const y = fromY + (toY - fromY) * e + o.jy * (1 - e) - arc;
+    const trail = 5;
+    for (let t = 0; t < trail; t++) {
+      const k = t / trail;
+      const tx = x - (toX - fromX) * 0.04 * k;
+      const ty = y - (toY - fromY) * 0.04 * k + 1 * k;
+      const px = tx | 0, py = ty | 0;
+      if (px < 0 || py < 0 || px >= VW || py >= VH) continue;
+      const a = (220 - t * 28) | 0;
+      const i = py * VW + px;
+      // violet → pink blood orbs (0xAABBGGRR)
+      const rgb = t < 2 ? 0x00e8c0ff : 0x00b068e0;
+      f.color[i] = (a << 24) | rgb;
+      f.light[i] = (Math.min(255, 80 + (1 - k) * 120) << 16) | (40 << 8) | 140;
+    }
+  }
+}
+
+function clearBossAtkFx() {
+  for (let i = fxBag.length - 1; i >= 0; i--) {
+    if (!fxBag[i].bossAtk) continue;
+    try { fxBag[i].fx.stop?.(); } catch { /* ignore */ }
+    fxBag.splice(i, 1);
+  }
+}
+
+/** Shared ground-zone park with optional delayed DoT onto the player. */
+function parkBossZone(mod, opts = {}) {
+  const x = boss.aimX ?? state.px;
+  clearBossAtkFx();
+  parkFx(
+    combatFx(mod, {
+      x,
+      y: GROUND,
+      seed: (Math.random() * 1e6) | 0,
+      simHz: 30,
+      ...(opts.fxOpts || {}),
+    }),
+    x,
+    GROUND,
+    false,
+    opts.life ?? 2.2,
+    {
+      uncap: true,
+      bossAtk: true,
+      iceHit: !!opts.iceHit,
+      hurtEvery: opts.hurtEvery ?? 0,
+      hurtEveryAfter: opts.hurtEveryAfter,
+      hurtDmg: bossDmg(opts.dmg ?? 8),
+      hurtReach: opts.reach ?? 44,
+      hurtAimX: x,
+    },
+  );
+}
+
+function spawnBossBoulder() {
+  const face = boss.facing || (state.px >= boss.x ? 1 : -1);
+  const flip = face < 0;
+  const ox = boss.x;
+  const land = boss.aimX ?? state.px;
+  const along = Math.max(48, Math.abs(land - ox));
+  let once = false;
+  clearBossAtkFx();
+  parkFx(
+    combatFx(boulder, {
+      x: ox,
+      y: GROUND,
+      flip,
+      seed: (Math.random() * 1e6) | 0,
+      toX: along,
+      onImpact: (lx) => {
+        if (once) return;
+        once = true;
+        const ix = ox + face * (lx ?? along);
+        if (Math.abs(state.px - ix) < 40) hurtPlayer(bossDmg(12));
+        state.shake = Math.max(state.shake, 2.0);
+      },
+    }),
+    ox,
+    GROUND,
+    flip,
+    2.2,
+    { uncap: true, bossAtk: true },
+  );
+}
+
+/** One ice spear at a time — full-lane chest-height shot, no boom VFX. */
+function spawnBossIceLance() {
+  const face = boss.facing || (state.px >= boss.x ? 1 : -1);
+  const x = boss.x + face * 18;
+  // player body height — never use jellyfish yOff (that flies over the head)
+  const y = boss.warnY ?? (GROUND - 28);
+  const seed = (Math.random() * 1e6) | 0;
+  shots.push({
+    x,
+    y,
+    spd: 520,
+    face,
+    conf: {},
+    stream: false,
+    bossShot: true,
+    iceHit: true,
+    hurt: bossDmg(15),
+    fx: combatFx(iceLance, {
+      x,
+      y,
+      flip: face < 0,
+      seed,
+      length: 36,
+      simHz: 30,
+    }),
+    boomFx: null,
+    hitR: 36,
+    age: 0,
+  });
+  state.shake = Math.max(state.shake, 1.2);
+}
+
+function spawnBossIceSpikes() {
+  const face = boss.facing || (state.px >= boss.x ? 1 : -1);
+  const flip = face < 0;
+  const ox = boss.warnX0 ?? boss.x;
+  const end = boss.warnX1 ?? (boss.aimX ?? state.px);
+  const reach = clamp(Math.abs(end - ox), 90, 220);
+  clearBossAtkFx();
+  parkFx(
+    combatFx(iceSpikes, {
+      x: ox,
+      y: GROUND,
+      flip,
+      seed: (Math.random() * 1e6) | 0,
+      reach,
+      height: 52,
+      simHz: 24,
+    }),
+    ox,
+    GROUND,
+    flip,
+    2.5,
+    {
+      uncap: true,
+      bossAtk: true,
+      iceHit: true,
+      hurtEvery: 0.35,
+      hurtEveryAfter: 0.4,
+      hurtDmg: bossDmg(12),
+      hurtReach: 28,
+      hurtAimX: end,
+      hurtBeam: true,
+    },
+  );
+  setTimeout(() => {
+    if (fight !== "boss" || mode !== "play") return;
+    const a = Math.min(ox, end) - 20;
+    const b = Math.max(ox, end) + 20;
+    if (state.px >= a && state.px <= b) hurtPlayer(bossDmg(12), { ice: true });
+    state.shake = Math.max(state.shake, 1.8);
+  }, 520);
+}
+
+function fireBossSkill() {
+  const id = boss.skill;
+  if (id === "boulder") spawnBossBoulder();
+  else if (id === "roots") {
+    parkBossZone(rootSnare, {
+      life: 1.5, dmg: 9, reach: 40, hurtEvery: 0.55, hurtEveryAfter: 0.2,
+    });
+  } else if (id === "spike") {
+    parkBossZone(earthSpike, { life: 1.4, dmg: 14, reach: 38, fxOpts: { height: 56 } });
+    setTimeout(() => {
+      if (fight === "boss" && mode === "play") hurtAtAim(14, 38);
+    }, 340);
+  } else if (id === "acid") {
+    parkBossZone(acidSplash, { life: 1.6, dmg: 12, reach: 40 });
+    setTimeout(() => {
+      if (fight === "boss" && mode === "play") hurtAtAim(12, 40);
+    }, 220);
+  } else if (id === "lance") {
+    spawnBossIceLance();
+  } else if (id === "spikes") {
+    spawnBossIceSpikes();
+  } else if (id === "vortex") {
+    parkBossZone(blizzardVortex, {
+      life: 2.6,
+      dmg: 8,
+      reach: 44,
+      hurtEvery: 0.38,
+      hurtEveryAfter: 0.12,
+      iceHit: true,
+      fxOpts: { height: 72, simHz: 20 },
+    });
+  }
+}
+
+/** Death: library Implosion (iris suck-in + pop), then advance to the next stage. */
+function playBossDeath() {
+  boss.phase = "dead";
+  boss.t = 0;
+  boss.warn = 0;
+  boss.aimX = null;
+  boss.skill = null;
+  boss.visible = true;
+  boss.deathGen += 1;
+  const gen = boss.deathGen;
+  clearBossAtkFx();
+  state.shake = Math.max(state.shake, 3.6);
+  showBanner("击破", 1.2);
+
+  const ox = boss.x;
+  const oy = GROUND - 40;
+  const deathPal = (bossForm || currentBossForm()).deathPal;
+  parkFx(
+    combatFx(implosion, {
+      x: ox,
+      y: oy,
+      seed: (Math.random() * 1e6) | 0,
+      palette: deathPal,
+      simHz: 30,
+    }),
+    ox,
+    oy,
+    false,
+    1.9,
+    { uncap: true },
+  );
+
+  setTimeout(() => {
+    if (fight !== "boss" || boss.deathGen !== gen) return;
+    boss.visible = false;
+    try { boss.fx?.stop?.(); } catch { /* ignore */ }
+  }, 420);
+
+  setTimeout(() => {
+    if (mode !== "play" || fight !== "boss" || boss.deathGen !== gen) return;
+    if (bossStage >= BOSS_COUNT) {
+      showBanner("通关", 1.4);
+      endFight(true);
+      return;
+    }
+    advanceBossStage();
+  }, 1750);
+}
+
+/** Advance to the next of 3 bosses (or stop — final handled in playBossDeath). */
+function advanceBossStage() {
+  const heal = bossForm?.healNext ?? 28;
+  bossStage += 1;
+  applyBossForm();
+  clearBossAtkFx();
+  fxBag.length = 0;
+  shots.length = 0;
+  state.attack = null;
+  state.hp = Math.min(state.hpMax, state.hp + heal);
+  state.iFrames = 0.75;
+  state.shake = 0;
+
+  boss.x = clamp(state.px + 220, FLOOR_L + 80, FLOOR_R - 40);
+  boss.facing = state.px >= boss.x ? 1 : -1;
+  boss.phase = "idle";
+  boss.t = 0.35;
+  boss.hitFlash = 0;
+  boss.hitCd = 0.9;
+  boss.aimX = null;
+  boss.warn = 0;
+  boss.skill = null;
+  boss.lastSkill = null;
+  boss.stealCd = 0;
+  boss.windDur = 1;
+  boss.recoverDur = 1.2;
+  boss.visible = true;
+  try { boss.fx?.stop?.(); } catch { /* ignore */ }
+  boss.fx = makeBossFx();
+
+  syncHud();
+  const tag = bossStage >= BOSS_COUNT ? "最终战" : `第 ${bossStage} 关`;
+  showBanner(`${tag} · ${boss.name}`, 1.5);
 }
 
 // Class basics (J) + shared elemental pool (1–5).
@@ -334,27 +961,30 @@ const MOVES = {
     mod: holySmite,
     groundTarget: true,
     strikeAt: 0.2,
-    hitAt: 0.55,
+    hitAt: 0.45,
+    hitEvery: 0.4,
+    aoeReach: 42,
     strikeFx: flamePillar,
     strikeOpts: { height: 120 },
-    strikeLife: 2.0,
+    strikeLife: 2.4,
+    strikeUncap: true,
     castFx: spellCharge,
     chargePal: PAL.fire,
-    dmg: 32,
+    dmg: 11,
     speed: 1.15,
     lock: 0.85,
-    push: 2.8,
-    straw: 26,
+    push: 1.8,
+    straw: 14,
   },
   breath: {
     // dragon breath: no cast — cone sprays straight from the mouth
     mod: {
-      meta: { duration: 0.95 },
+      meta: { duration: 1.15 },
       act: {
         poses: [
           [0, { ...READY, lean: 5, crouch: 2, fx: 11, fy: -20, bx: 8, by: -18, armsFront: true }],
-          [0.45, { ...READY, lean: 6, crouch: 3, fx: 12, fy: -18, bx: 9, by: -16, armsFront: true }],
-          [0.95, { ...READY, lean: 3, crouch: 1, fx: 10, fy: -22, bx: 7, by: -20, armsFront: true }],
+          [0.55, { ...READY, lean: 6, crouch: 3, fx: 12, fy: -18, bx: 9, by: -16, armsFront: true }],
+          [1.15, { ...READY, lean: 3, crouch: 1, fx: 10, fy: -22, bx: 7, by: -20, armsFront: true }],
         ],
       },
     },
@@ -362,20 +992,22 @@ const MOVES = {
     stream: true,
     throwAt: 0,
     galleryThrow: 0,
-    lock: 0.9,
-    dmg: 24,
+    lock: 1.1,
+    // per-tick burn only while the cone stays on the foe
+    dmg: 7,
+    hitEvery: 0.18,
     speed: 1,
     ballSpd: 0,
     shotFx: fireBreath,
     mouthX: 13,
     mouthY: -30,
-    streamLife: 0.95,
-    reach: 118,
+    streamLife: 1.15,
+    reach: 130,
     boomFx: smallBoom,
-    boomOpts: { size: 0.45 },
-    boomLife: 0.6,
-    push: 2.4,
-    straw: 18,
+    boomOpts: { size: 0.35 },
+    boomLife: 0.4,
+    push: 1.2,
+    straw: 8,
   },
   ring: {
     mod: fireRing,
@@ -396,18 +1028,18 @@ const MOVES = {
   tornado: {
     mod: holySmite,
     groundTarget: true,
-    followFoe: true,
     strikeAt: 0.2,
     hitAt: 0.2,
     hitEvery: 0.5,
+    aoeReach: 48,
     strikeFx: fireTornado,
-    strikeOpts: { height: 80 },
-    strikeLife: 3,
+    strikeOpts: { height: 64 },
+    strikeLife: 1.8,
     castFx: spellCharge,
     chargePal: PAL.fire,
     dmg: 12,
     speed: 1.2,
-    lock: 0.9,
+    lock: 0.7,
     push: 1.6,
     straw: 10,
   },
@@ -508,6 +1140,7 @@ const MOVES = {
     aoeAt: "self",
     lockFoe: true,
     arcToFoe: true,
+    stickCaster: true,
     strikeAt: 0.04,
     hitAt: 0.2,
     strikeFx: chainLightning,
@@ -572,6 +1205,170 @@ const MOVES = {
     push: 1.4,
     straw: 10,
   },
+  shield: {
+    // force dome: follows caster, blocks hits, keeps foes outside
+    mod: {
+      meta: { duration: 0.5 },
+      act: {
+        poses: [
+          [0, { ...READY, crouch: 2, lean: 1, fx: -8, fy: -36, bx: 8, by: -36, armsFront: true }],
+          [0.2, { ...READY, crouch: 3, fx: -10, fy: -38, bx: 10, by: -38, armsFront: true }],
+          [0.5, { ...READY, crouch: 1, fx: 8, fy: -22, bx: 6, by: -20, armsFront: true }],
+        ],
+      },
+    },
+    groundTarget: true,
+    aoeAt: "self",
+    noHit: true,
+    stickCaster: true,
+    shield: true,
+    shieldR: 50,
+    strikeAt: 0.06,
+    hitAt: 9,
+    strikeFx: forceField,
+    strikeOpts: { radius: 48, palette: PAL.electric, impact: false },
+    strikeLife: 3.6,
+    strikeUncap: true,
+    moveFree: true,
+    dmg: 0,
+    speed: 1.2,
+    lock: 0.12,
+    push: 0,
+    straw: 0,
+  },
+  // —— arcane mage ——
+  missiles: {
+    mod: {
+      meta: { duration: 0.32 },
+      act: {
+        poses: [
+          [0, { ...READY, lean: 3, crouch: 2, fx: 12, fy: -22, bx: -4, by: -22, armsFront: true }],
+          [0.1, { ...READY, lean: 5, crouch: 3, fx: 16, fy: -24, bx: -6, by: -20, armsFront: true }],
+          [0.32, { ...READY, lean: 2, fx: 10, fy: -20, bx: 4, by: -18, armsFront: true }],
+        ],
+      },
+    },
+    groundTarget: true,
+    aoeAt: "self",
+    lockFoe: true,
+    arcToFoe: true,
+    // leave the hand once — do not stick to caster jump/move
+    strikeAt: 0.04,
+    noHit: true, // damage when the bolt lands (hitAfter), not on attack lock
+    hitFlight: true,
+    strikeFx: arcaneMissiles,
+    strikeOpts: { count: 1 },
+    strikeLife: 3.6,
+    strikeUncap: true,
+    dmg: 12,
+    speed: 1.7,
+    lock: 0.14,
+    push: 1.2,
+    straw: 8,
+  },
+  aBeam: {
+    mod: {
+      meta: { duration: 0.9 },
+      act: {
+        poses: [
+          [0, { ...READY, lean: 5, crouch: 2, fx: 14, fy: -22, bx: 8, by: -18, armsFront: true }],
+          [0.4, { ...READY, lean: 6, crouch: 3, fx: 16, fy: -24, bx: 10, by: -16, armsFront: true }],
+          [0.9, { ...READY, lean: 3, fx: 10, fy: -20, bx: 6, by: -18, armsFront: true }],
+        ],
+      },
+    },
+    projectile: true,
+    stream: true,
+    beamToFoe: true,
+    throwAt: 0,
+    galleryThrow: 0,
+    lock: 0.85,
+    dmg: 22,
+    speed: 1,
+    ballSpd: 0,
+    shotFx: arcaneBeam,
+    shotOpts: { handX: 0, handY: 0 },
+    mouthX: 16,
+    mouthY: -26,
+    streamLife: 0.9,
+    reach: 220,
+    boomFx: hitSpark,
+    boomY: -22,
+    boomOpts: { height: 28 },
+    boomLife: 0.45,
+    push: 2.0,
+    straw: 12,
+  },
+  manaNova: {
+    mod: lightningCall,
+    groundTarget: true,
+    aoeAt: "self",
+    aoeReach: 110,
+    strikeAt: 0.2,
+    hitAt: 0.35,
+    strikeFx: manaBurst,
+    strikeLife: 1.6,
+    chargePal: PAL.arcane,
+    dmg: 28,
+    speed: 1.2,
+    lock: 0.75,
+    push: 2.4,
+    straw: 16,
+  },
+  aOrb: {
+    mod: lightningCall,
+    groundTarget: true,
+    followFoe: true,
+    strikeAt: 0.18,
+    hitAt: 0.2,
+    hitEvery: 0.45,
+    strikeFx: arcaneOrb,
+    strikeLife: 2.6,
+    strikeUncap: true,
+    castFx: spellCharge,
+    chargePal: PAL.arcane,
+    dmg: 10,
+    speed: 1.25,
+    lock: 0.7,
+    push: 1.2,
+    straw: 8,
+  },
+  rune: {
+    mod: lightningCall,
+    groundTarget: true,
+    followFoe: true,
+    strikeAt: 0.2,
+    hitAt: 0.2,
+    hitEvery: 0.5,
+    strikeFx: runeCircle,
+    strikeLife: 3,
+    strikeUncap: true,
+    castFx: spellCharge,
+    chargePal: PAL.arcane,
+    dmg: 11,
+    speed: 1.2,
+    lock: 0.8,
+    push: 1.4,
+    straw: 10,
+  },
+  circleCast: {
+    mod: holySmite,
+    groundTarget: true,
+    followFoe: true,
+    strikeAt: 0.08,
+    // FX flash/column at ~1.52s real — DoT starts then, keeps ticking while the beam is up
+    hitAt: 1.6,
+    hitEvery: 0.4,
+    hitEveryAfter: 1.52,
+    strikeFx: magicCircleCast,
+    strikeLife: 3.5,
+    strikeUncap: true,
+    dmg: 11,
+    speed: 1.35,
+    lock: 0.9,
+    push: 1.6,
+    straw: 12,
+  },
   meteor: {
     mod: holySmite,
     groundTarget: true,
@@ -634,12 +1431,12 @@ const MOVES = {
  * Skill catalog. `show` = gallery module for icon/preview (real FX from the library).
  */
 const SKILL_INFO = {
-  breath: { name: "火焰吐息", desc: "无需咏唱，直接从嘴里喷出火焰锥。", accent: "#ff6a28", show: fireBreath, iconT: 0.42, tag: "火" },
+  breath: { name: "火焰吐息", desc: "嘴喷火焰锥，喷中持续灼烧。", accent: "#ff6a28", show: fireBreath, iconT: 0.42, tag: "火" },
   ring: { name: "火环", desc: "以自身为中心燃起火环。", accent: "#ff8a3a", show: fireRing, iconT: 0.48, tag: "火" },
   fire: { name: "火球", desc: "蓄力抛出大火球，按朝向飞出，碰敌爆开。", accent: "#ff8a2a", show: fireball, iconT: 0.28, tag: "火" },
-  tornado: { name: "火焰龙卷", desc: "卷起火焰龙卷，跟随敌人 3 秒并持续灼烧。", accent: "#ff5a2a", show: fireTornado, iconT: 0.55, tag: "火" },
+  tornado: { name: "火焰龙卷", desc: "在敌人落点卷起火焰龙卷，原地持续灼烧。", accent: "#ff5a2a", show: fireTornado, iconT: 0.55, tag: "火" },
   meteor: { name: "陨石", desc: "陨石砸向敌人，超大伤害。", accent: "#ff6a3c", show: meteor, iconT: 0.5, tag: "火" },
-  flamePillar: { name: "火柱", desc: "敌人脚下喷发火柱。", accent: "#ff5a2a", show: flamePillar, iconT: 0.78, tag: "火" },
+  flamePillar: { name: "火柱", desc: "敌人脚下喷发火柱，原地持续灼烧。", accent: "#ff5a2a", show: flamePillar, iconT: 0.78, tag: "火" },
   ice: { name: "冰矛", desc: "凝聚冰矛掷出，命中后炸开霜花。", accent: "#7ec8ff", show: iceLanceThrow, iconT: 0.95, tag: "冰" },
   frostNova: { name: "冰环", desc: "以自身为中心爆开冰霜新星。", accent: "#a6ecff", show: frostNova, iconT: 0.7, tag: "冰" },
   iceSpikes: { name: "冰刺", desc: "霜线掠过，尖刺从敌人脚下顶出。", accent: "#62c8f4", show: iceSpikes, iconT: 0.55, tag: "冰" },
@@ -649,6 +1446,7 @@ const SKILL_INFO = {
   thunder: { name: "雷鸣", desc: "以自身为中心爆开雷霆冲击。", accent: "#a6dcff", show: thunderclap, iconT: 0.28, tag: "雷" },
   orb: { name: "球状闪电", desc: "在敌人身边召唤电球，游走并持续电击。", accent: "#58a6ff", show: ballLightning, iconT: 0.8, tag: "雷" },
   cloud: { name: "雷云", desc: "雷云罩住敌人 3 秒，持续落雷灼烧。", accent: "#8eb4ff", show: stormCloud, iconT: 0.9, tag: "雷" },
+  shield: { name: "力场护盾", desc: "展开力场罩：挡住外来攻击，并把敌人挡在外面。", accent: "#8ae8ff", show: forceField, iconT: 0.55, tag: "雷" },
   holy: { name: "圣光", desc: "光柱砸向敌人脚下。", accent: "#fff4c8", show: holySmite, iconT: 0.55, tag: "圣" },
   holyPillar: { name: "圣柱", desc: "天光汇聚成柱，笼罩落点。", accent: "#ffe066", show: holyPillar, iconT: 0.85, tag: "圣" },
   stomp: { name: "地刺", desc: "尖刺从敌人脚下顶出。", accent: "#c4a882", show: earthStomp, iconT: 0.5, tag: "地" },
@@ -656,21 +1454,33 @@ const SKILL_INFO = {
   root: { name: "缠绕", desc: "根须在敌人脚下爆发束缚。", accent: "#6cb83a", show: rootSnare, iconT: 0.45, tag: "自然" },
   disc: { name: "奥术盘", desc: "掷出旋转奥术锯盘，按朝向飞出。", accent: "#c684ff", show: energyDisc, iconT: 0.2, tag: "奥术" },
   starFall: { name: "星落", desc: "星屑雨砸向敌人落点。", accent: "#ecc8ff", show: starFall, iconT: 0.9, tag: "奥术" },
+  missiles: { name: "奥术飞弹", desc: "锁定敌人，一发一发飞出去砸中。", accent: "#c684ff", show: arcaneMissiles, iconT: 0.9, tag: "奥术" },
+  aBeam: { name: "奥术光束", desc: "从手直射到敌人的奥术射线。", accent: "#b48cff", show: arcaneBeam, iconT: 0.35, tag: "奥术" },
+  manaNova: { name: "法力爆发", desc: "以自身为中心爆开法力冲击。", accent: "#ecc8ff", show: manaBurst, iconT: 0.4, tag: "奥术" },
+  aOrb: { name: "奥术球", desc: "在敌人身边召唤奥术球，持续冲击。", accent: "#9a48ec", show: arcaneOrb, iconT: 0.6, tag: "奥术" },
+  rune: { name: "符文圈", desc: "符文阵罩住敌人，持续灼烧。", accent: "#c684ff", show: runeCircle, iconT: 0.8, tag: "奥术" },
+  circleCast: { name: "法阵施法", desc: "敌人脚下绘出法阵，光柱亮起后持续灼烧。", accent: "#c684ff", show: magicCircleCast, iconT: 1.6, tag: "奥术" },
 };
 
 /** Per-class fixed kits. */
 const CLASS_KITS = {
   mage: {
     title: "火焰法师",
-    blurb: "火系专精 · J 火花 · 1–6 本职火招",
+    blurb: "火系专精 · J 火花 · 1–5 本职火招",
     basic: "ember",
-    skills: ["breath", "ring", "fire", "tornado", "meteor", "flamePillar"],
+    skills: ["breath", "fire", "tornado", "meteor"],
   },
   storm: {
     title: "雷系法师",
-    blurb: "雷系专精 · J 连锁闪电锁敌 · 1–4 本职雷招",
+    blurb: "雷系专精 · J 连锁锁敌 · 1–5 本职雷招",
     basic: "chain",
-    skills: ["thunder", "orb", "cloud", "lightning"],
+    skills: ["thunder", "orb", "cloud", "lightning", "shield"],
+  },
+  arcane: {
+    title: "奥术法师",
+    blurb: "奥术专精 · J 飞弹锁敌 · 1–6 本职奥术招",
+    basic: "missiles",
+    skills: ["aBeam", "aOrb", "rune", "starFall", "circleCast"],
   },
   sword: {
     title: "剑士",
@@ -698,7 +1508,7 @@ function applyClassKit() {
 }
 
 function setHeroClass(next) {
-  if (next !== "sword" && next !== "archer" && next !== "mage" && next !== "storm") return;
+  if (next !== "sword" && next !== "archer" && next !== "mage" && next !== "storm" && next !== "arcane") return;
   heroClass = next;
   applyClassKit();
   document.querySelectorAll(".class-card").forEach((el) => {
@@ -708,7 +1518,7 @@ function setHeroClass(next) {
 }
 
 function startBasicAttack() {
-  if (state.dodgeT > 0) return;
+  if (state.dodgeT > 0 || state.freezeT > 0) return;
   startAttack(classKit().basic);
 }
 
@@ -740,13 +1550,14 @@ function syncHud() {
     // training: keep bar full as a “practice” cue
     $("#boss-hp").style.transform = "scaleX(1)";
   } else {
-    $("#boss-name").textContent = boss.name;
+    $("#boss-name").textContent = bossDisplayName();
     $("#boss-hp").style.transform = `scaleX(${clamp(boss.hp / boss.hpMax, 0, 1)})`;
   }
 }
 
 function resetRun(kind) {
   fight = kind;
+  bossStage = 1;
   state.px = 140;
   state.py = 0;
   state.vy = 0;
@@ -761,6 +1572,10 @@ function resetRun(kind) {
   state.dodgeDir = 1;
   state.shake = 0;
   state.time = 0;
+  state.iceStacks = 0;
+  state.freezeT = 0;
+  foeBurn.t = 0;
+  foeBurn.acc = 0;
   fxBag.length = 0;
   shots.length = 0;
   dummy = new Target(0, 7 + ((Math.random() * 90) | 0));
@@ -768,11 +1583,20 @@ function resetRun(kind) {
   train.hits = 0;
   boss.x = 480;
   boss.facing = -1;
-  boss.hp = boss.hpMax;
+  applyBossForm();
   boss.phase = "idle";
   boss.t = 0;
   boss.hitFlash = 0;
   boss.hitCd = 0;
+  boss.aimX = null;
+  boss.warn = 0;
+  boss.skill = null;
+  boss.lastSkill = null;
+  boss.stealCd = 0;
+  boss.windDur = 1;
+  boss.recoverDur = 1.2;
+  boss.visible = true;
+  boss.deathGen += 1;
   boss.fx = makeBossFx();
   syncHud();
 }
@@ -813,7 +1637,7 @@ function begin(kind) {
   resetRun(kind);
   syncDock();
   syncHint();
-  showBanner(kind === "train" ? "训练场" : "Boss 战", 0.95);
+  showBanner(kind === "train" ? "训练场" : `第 ${bossStage}/${BOSS_COUNT} 关 · ${boss.name}`, 1.05);
 }
 
 function syncHint() {
@@ -822,7 +1646,8 @@ function syncHint() {
     kit.basic === "arrow" ? "J射箭"
       : kit.basic === "ember" ? "J火花"
         : kit.basic === "chain" ? "J连锁"
-          : "J挥剑";
+          : kit.basic === "missiles" ? "J飞弹"
+            : "J挥剑";
   const names = loadout.map((id, i) => `${i + 1}${SKILL_INFO[id]?.name ?? id}`).join(" ");
   $("#hint").textContent = `${kit.title} · A/D 移动 · W跳 · K闪避 · ${basic} · ${names} · Esc 暂停`;
 }
@@ -867,12 +1692,21 @@ function setFocusSkill(id) {
   }
 }
 
+function wrapIcon(canvas) {
+  const wrap = document.createElement("div");
+  wrap.className = "icon";
+  wrap.append(canvas);
+  return wrap;
+}
+
 function syncLoadoutUI() {
   const go = $("#skills-go");
   go.disabled = loadout.length === 0;
   const slots = $("#loadout-slots");
   slots.innerHTML = "";
-  for (let i = 0; i < LOADOUT_MAX; i++) {
+  const n = Math.max(1, loadout.length || LOADOUT_MAX);
+  slots.style.setProperty("--slot-count", String(n));
+  for (let i = 0; i < n; i++) {
     const id = loadout[i];
     const btn = document.createElement("button");
     btn.type = "button";
@@ -882,7 +1716,7 @@ function syncLoadoutUI() {
     if (id) {
       const info = SKILL_INFO[id];
       btn.style.setProperty("--card-accent", info.accent);
-      btn.append(cloneIcon(skillIcon(id)));
+      btn.append(wrapIcon(cloneIcon(skillIcon(id))));
       const key = document.createElement("span");
       key.className = "key";
       key.textContent = `键 ${i + 1}`;
@@ -904,7 +1738,7 @@ function buildSkillCard(id, slotIndex) {
   btn.className = "skill-card is-picked" + (focusSkill === id ? " is-focus" : "");
   btn.dataset.id = id;
   btn.style.setProperty("--card-accent", info.accent);
-  btn.append(cloneIcon(skillIcon(id)));
+  btn.append(wrapIcon(cloneIcon(skillIcon(id))));
   const em = document.createElement("em");
   em.textContent = info.name;
   btn.append(em);
@@ -942,7 +1776,7 @@ function syncDock() {
     const item = document.createElement("div");
     item.className = "dock-item";
     item.style.setProperty("--card-accent", info.accent);
-    item.append(cloneIcon(skillIcon(id)));
+    item.append(wrapIcon(cloneIcon(skillIcon(id))));
     const span = document.createElement("span");
     span.textContent = `${i + 1} ${info.name}`;
     item.append(span);
@@ -955,8 +1789,10 @@ function endFight(win) {
   mode = "over";
   state.attack = null;
   $("#over").hidden = false;
-  $("#over-title").textContent = win ? "胜利" : "战败";
-  $("#over-sub").textContent = win ? "Boss 倒下了" : "下次看准时机再出手";
+  $("#over-title").textContent = win ? "通关" : "战败";
+  $("#over-sub").textContent = win
+    ? `三关全破 · 击败 ${boss.name}`
+    : `止步第 ${bossStage}/${BOSS_COUNT} 关 · ${boss.name}`;
 }
 
 function parkFx(fx, x, y, flip, life = 2.2, extra = null) {
@@ -977,13 +1813,32 @@ function parkFx(fx, x, y, flip, life = 2.2, extra = null) {
     followFoe: !!extra?.followFoe,
     arcToFoe: !!extra?.arcToFoe,
     stickCaster: !!extra?.stickCaster,
+    shield: !!extra?.shield,
+    shieldR: extra?.shieldR ?? 50,
     hitEvery: extra?.hitEvery ?? 0,
-    hitAcc: extra?.hitEvery ? extra.hitEvery : 0, // first tick on spawn
+    // hitEveryAfter: wait this long (real s) before the first tick; else tick immediately on spawn
+    hitAcc: extra?.hitEvery
+      ? (extra.hitEveryAfter != null ? extra.hitEvery - extra.hitEveryAfter : extra.hitEvery)
+      : 0,
     conf: extra?.conf ?? null,
+    // boss → player damage zones / beams
+    bossAtk: !!extra?.bossAtk,
+    hurtEvery: extra?.hurtEvery ?? 0,
+    hurtAcc: extra?.hurtEvery
+      ? (extra.hurtEveryAfter != null ? extra.hurtEvery - extra.hurtEveryAfter : extra.hurtEvery)
+      : 0,
+    hurtDmg: extra?.hurtDmg ?? 0,
+    hurtReach: extra?.hurtReach ?? 40,
+    hurtAimX: extra?.hurtAimX ?? null,
+    hurtBeam: !!extra?.hurtBeam,
+    iceHit: !!extra?.iceHit,
   });
+  // drop oldest non-flight FX first — never yank a flying missile mid-air
   while (fxBag.length > FX_BAG_MAX) {
-    const old = fxBag.shift();
-    try { old.fx.stop?.(); } catch { /* ignore */ }
+    let idx = fxBag.findIndex((b) => !b.arcToFoe && !b.stickCaster && b.kind !== "lifeDrain");
+    if (idx < 0) idx = 0;
+    const old = fxBag.splice(idx, 1)[0];
+    try { old.fx?.stop?.(); } catch { /* ignore */ }
   }
 }
 
@@ -1030,24 +1885,28 @@ function spawnProjectile(atk) {
       0.35,
     );
   }
+  const beamFace = c.beamToFoe ? (foeX() >= x ? 1 : -1) : face;
+  const beamLen = c.beamToFoe ? Math.max(40, Math.abs(foeX() - x)) : undefined;
   shots.push({
     x,
     y,
     spd: stream ? 0 : (c.ballSpd || 420),
-    face,
+    face: beamFace,
     conf: c,
     stream,
     streamLife: c.streamLife ?? 1,
     reach: c.reach ?? 100,
     didHit: false,
+    hitAcc: 0,
     atkRef: stream ? atk : null,
     fx: combatFx(c.shotFx, {
       x,
       y,
-      flip: face < 0,
+      flip: beamFace < 0,
       seed: seed + 1,
       radius: 5,
       ...(c.shotOpts || {}),
+      ...(beamLen != null ? { length: beamLen, handX: 0, handY: 0 } : {}),
     }),
     boomFx: c.boomFx || smallBoom,
     boomOpts: c.boomOpts || {},
@@ -1067,7 +1926,7 @@ function foeArcLocal(fromX, fromY) {
   const along = Math.abs(foeX() - handX) + 10; // +10 so local tip matches foe from feet origin
   const foeChestY = GROUND - 22;
   return {
-    toX: Math.max(48, along),
+    toX: Math.max(12, along),
     toY: foeChestY - fromY,
     flip,
   };
@@ -1081,28 +1940,45 @@ function spawnGroundStrike(atk) {
   atk.strikeX = tx;
   const follow = !!c.followFoe && !atSelf;
   const arc = !!c.arcToFoe;
-  const originY = arc ? playerFeetY() : GROUND;
-  const arcPt = arc ? foeArcLocal(tx, originY) : null;
+  const stick = !!c.stickCaster || !!c.shield;
+  // arc bolts that stick lift with jump; free missiles freeze spawn height
+  const originY = stick && arc ? playerFeetY() : GROUND;
+  const spawnY = stick && arc ? originY : playerFeetY();
+  const arcPt = arc ? foeArcLocal(tx, spawnY) : null;
+  // lock-on missiles: flinch only when the FX bolt pops on the target
+  let impactOnce = false;
+  const onImpact = c.hitFlight
+    ? () => {
+      if (impactOnce) return;
+      impactOnce = true;
+      const dir = Math.sign(foeX() - tx) || (atk.flip ? -1 : 1);
+      tryHitFoe(c, { ignoreReach: true, dir, fromX: foeX(), shake: 1.8 });
+    }
+    : undefined;
   parkFx(
     combatFx(c.strikeFx, {
       x: tx,
-      y: originY,
+      y: spawnY,
       seed,
       ...(c.chargePal ? { palette: c.chargePal } : {}),
       ...(c.strikeOpts || {}),
       ...(arcPt || {}),
+      ...(onImpact ? { onImpact } : {}),
     }),
     tx,
-    originY,
+    spawnY,
     arcPt?.flip ?? atk.flip,
     c.strikeLife ?? 3,
-    follow || c.hitEvery || c.strikeUncap || arc
+    follow || c.hitEvery || c.strikeUncap || stick || arc
       ? {
-          uncap: follow || !!c.strikeUncap || !!c.hitEvery || arc,
+          uncap: follow || !!c.strikeUncap || !!c.hitEvery || stick || arc,
           followFoe: follow,
           arcToFoe: arc,
-          stickCaster: arc,
+          stickCaster: stick,
+          shield: !!c.shield,
+          shieldR: c.shieldR ?? 50,
           hitEvery: c.hitEvery ?? 0,
+          hitEveryAfter: c.hitEveryAfter,
           conf: c.hitEvery ? c : null,
         }
       : null,
@@ -1129,7 +2005,7 @@ function applyGroundHit(atk) {
 }
 
 function startAttack(kind) {
-  if (mode !== "play" || state.dodgeT > 0) return;
+  if (mode !== "play" || state.dodgeT > 0 || state.freezeT > 0) return;
   if (state.attack) {
     if (state.attack.t < (state.attack.lock ?? state.attack.span.to)) return;
     releaseAttack();
@@ -1277,10 +2153,7 @@ function tryHitFoe(conf, opts = {}) {
   state.shake = Math.max(state.shake, opts.shake ?? 2.2);
   syncHud();
   if (boss.hp <= 0) {
-    boss.phase = "dead";
-    boss.t = 0;
-    showBanner("击破", 1.4);
-    setTimeout(() => { if (mode === "play") endFight(true); }, 900);
+    playBossDeath();
   }
   return true;
 }
@@ -1289,11 +2162,16 @@ function updateFxBag(dt) {
   for (let i = fxBag.length - 1; i >= 0; i--) {
     const bag = fxBag[i];
     bag.life -= dt;
+    if (bag.kind === "lifeDrain") {
+      updateLifeDrain(bag, dt);
+      if (bag.life <= 0) fxBag.splice(i, 1);
+      continue;
+    }
     if (bag.followFoe) bag.x = foeX();
     if (bag.stickCaster) {
-      // stick to caster feet so HAND follows jump / move
+      // stick to caster; arc bolts lift with jump, shields stay grounded
       bag.x = state.attack ? attackFeetX(state.attack) : state.px;
-      bag.y = playerFeetY();
+      bag.y = bag.arcToFoe ? playerFeetY() : GROUND;
     }
     if (bag.arcToFoe) {
       // always aim at the foe — never follow walk-facing (that shoots the wrong way)
@@ -1310,14 +2188,39 @@ function updateFxBag(dt) {
     bag.fx.update(dt);
     if (bag.hitEvery > 0 && bag.conf) {
       bag.hitAcc += dt;
-      while (bag.hitAcc >= bag.hitEvery) {
+      let ticks = 0;
+      while (bag.hitAcc >= bag.hitEvery && ticks < 3) {
         bag.hitAcc -= bag.hitEvery;
+        ticks++;
+        const reach = bag.conf.aoeReach;
+        if (reach != null && Math.abs(foeX() - bag.x) > reach) continue;
         tryHitFoe(bag.conf, {
           ignoreReach: true,
           fromX: bag.x,
           shake: 1.6,
         });
       }
+      if (bag.hitAcc > bag.hitEvery * 2) bag.hitAcc = bag.hitEvery;
+    }
+    if (bag.hurtEvery > 0 && bag.hurtDmg > 0) {
+      bag.hurtAcc = (bag.hurtAcc ?? 0) + dt;
+      let ticks = 0;
+      while (bag.hurtAcc >= bag.hurtEvery && ticks < 3) {
+        bag.hurtAcc -= bag.hurtEvery;
+        ticks++;
+        const px = state.px;
+        let hit = false;
+        if (bag.hurtBeam && bag.hurtAimX != null) {
+          const a = Math.min(bag.x, bag.hurtAimX) - bag.hurtReach;
+          const b = Math.max(bag.x, bag.hurtAimX) + bag.hurtReach;
+          hit = px >= a && px <= b;
+        } else {
+          const ax = bag.hurtAimX ?? bag.x;
+          hit = Math.abs(px - ax) < bag.hurtReach;
+        }
+        if (hit) hurtPlayer(bag.hurtDmg, { ice: !!bag.iceHit });
+      }
+      if (bag.hurtAcc > bag.hurtEvery * 2) bag.hurtAcc = bag.hurtEvery;
     }
     if (bag.life <= 0 || bag.fx.done()) fxBag.splice(i, 1);
   }
@@ -1329,12 +2232,18 @@ function updateShots(dt) {
     s.age += dt;
 
     if (s.stream) {
-      // stick the cone to the mouth while the cast lasts
+      // stick the cone/beam to the hand while the cast lasts
       if (s.atkRef && state.attack === s.atkRef) {
         const m = mouthAnchor(s.atkRef, s.conf);
         s.x = m.x;
         s.y = m.y;
-        s.face = m.face;
+        s.face = s.conf.beamToFoe ? (foeX() >= s.x ? 1 : -1) : m.face;
+      }
+      if (s.conf.beamToFoe) {
+        s.face = foeX() >= s.x ? 1 : -1;
+        s.fx.options.length = Math.max(40, Math.abs(foeX() - s.x));
+        s.fx.options.handX = 0;
+        s.fx.options.handY = 0;
       }
       s.fx.options.x = s.x;
       s.fx.options.y = s.y;
@@ -1343,21 +2252,53 @@ function updateShots(dt) {
 
       const tx = foeX();
       const along = (tx - s.x) * s.face;
-      if (!s.didHit && along > 6 && along < (s.reach ?? 100)) {
+      const canHit = s.conf.beamToFoe
+        ? s.age > 0.06
+        : along > 6 && along < (s.reach ?? 100);
+      const tickEvery = s.conf.hitEvery ?? 0;
+      if (canHit && tickEvery > 0) {
+        // continuous burn while the cone stays on the foe
+        s.hitAcc = (s.hitAcc ?? 0) + dt;
+        let ticks = 0;
+        while (s.hitAcc >= tickEvery && ticks < 4) {
+          s.hitAcc -= tickEvery;
+          ticks++;
+          tryHitFoe(s.conf, { ignoreReach: true, dir: s.face, fromX: s.x, shake: 1.4 });
+          if (!s.conf.beamToFoe && s.boomFx && (ticks === 1 || !s.didHit)) {
+            parkFx(
+              combatFx(s.boomFx, {
+                x: tx,
+                y: GROUND + (s.boomY ?? -10),
+                seed: (Math.random() * 1e6) | 0,
+                ...(s.boomOpts || {}),
+              }),
+              tx,
+              GROUND + (s.boomY ?? -10),
+              false,
+              s.boomLife ?? 0.5,
+            );
+          }
+          s.didHit = true;
+        }
+      } else if (!s.didHit && canHit) {
         s.didHit = true;
         tryHitFoe(s.conf, { ignoreReach: true, dir: s.face, fromX: s.x, shake: 2.2 });
-        parkFx(
-          combatFx(s.boomFx, {
-            x: tx,
-            y: GROUND + (s.boomY ?? -10),
-            seed: (Math.random() * 1e6) | 0,
-            ...(s.boomOpts || {}),
-          }),
-          tx,
-          GROUND + (s.boomY ?? -10),
-          false,
-          s.boomLife ?? 0.7,
-        );
+        if (!s.conf.beamToFoe && s.boomFx) {
+          parkFx(
+            combatFx(s.boomFx, {
+              x: tx,
+              y: GROUND + (s.boomY ?? -10),
+              seed: (Math.random() * 1e6) | 0,
+              ...(s.boomOpts || {}),
+            }),
+            tx,
+            GROUND + (s.boomY ?? -10),
+            false,
+            s.boomLife ?? 0.7,
+          );
+        }
+      } else if (!canHit) {
+        s.hitAcc = 0;
       }
       if (s.age >= (s.streamLife ?? 1) || (s.atkRef && state.attack !== s.atkRef && s.age > 0.2)) {
         try { s.fx.stop?.(); } catch { /* ignore */ }
@@ -1373,44 +2314,78 @@ function updateShots(dt) {
     s.fx.options.flip = s.face < 0;
     s.fx.update(dt);
 
-    // explode only on contact (crossed or overlapping the foe)
-    const tx = foeX();
+    // boss spears target the player; player shots lock onto the foe
+    const tx = s.bossShot ? state.px : foeX();
     const hitR = s.hitR ?? 18;
-    const hit =
-      Math.abs(tx - s.x) < hitR ||
-      (Math.sign(tx - prev) !== 0 && Math.sign(tx - prev) !== Math.sign(tx - s.x));
+    const crossed =
+      Math.sign(tx - prev) !== 0 && Math.sign(tx - prev) !== Math.sign(tx - s.x);
+    const hit = Math.abs(tx - s.x) < hitR || crossed;
     if (hit) {
-      tryHitFoe(s.conf, { ignoreReach: true, dir: s.face, fromX: s.x, shake: 2.0 });
-      const by = GROUND + (s.boomY ?? 0);
-      parkFx(
-        combatFx(s.boomFx, {
-          x: tx,
-          y: by,
-          seed: (Math.random() * 1e6) | 0,
-          ...(s.boomOpts || {}),
-        }),
-        tx,
-        by,
-        false,
-        s.boomLife ?? 1.1,
-      );
+      if (s.bossShot) {
+        hurtPlayer(s.hurt ?? bossDmg(12), { ice: !!s.iceHit });
+        state.shake = Math.max(state.shake, 2.0);
+      } else {
+        tryHitFoe(s.conf, { ignoreReach: true, dir: s.face, fromX: s.x, shake: 2.0 });
+      }
+      const by = s.bossShot ? s.y : GROUND + (s.boomY ?? 0);
+      if (s.boomFx) {
+        parkFx(
+          combatFx(s.boomFx, {
+            x: tx,
+            y: by,
+            seed: (Math.random() * 1e6) | 0,
+            ...(s.boomOpts || {}),
+          }),
+          tx,
+          by,
+          false,
+          s.boomLife ?? 1.1,
+        );
+      }
+      try { s.fx.stop?.(); } catch { /* ignore */ }
       shots.splice(i, 1);
       continue;
     }
     // missed / off-screen: fade out, no boom
-    if (s.x < -80 || s.x > VW + 80 || s.age > 4) shots.splice(i, 1);
+    if (s.x < -80 || s.x > VW + 80 || s.age > 4) {
+      try { s.fx.stop?.(); } catch { /* ignore */ }
+      shots.splice(i, 1);
+    }
   }
 }
 
-function hurtPlayer(dmg) {
+function activeShield() {
+  for (let i = fxBag.length - 1; i >= 0; i--) {
+    const b = fxBag[i];
+    if (b.shield && b.life > 0) return b;
+  }
+  return null;
+}
+
+function keepBossOutsideShield() {
+  const sh = activeShield();
+  if (!sh || fight !== "boss") return;
+  const r = sh.shieldR ?? 50;
+  const dx = boss.x - sh.x;
+  if (Math.abs(dx) >= r) return;
+  const dir = Math.sign(dx) || (boss.facing || 1);
+  boss.x = clamp(sh.x + dir * r, FLOOR_L + 30, FLOOR_R - 30);
+}
+
+function hurtPlayer(dmg, opts = {}) {
   if (fight === "train") return; // dummy never hurts you
   if (state.iFrames > 0 || mode !== "play") return;
+  // force field eats the hit
+  if (activeShield()) {
+    state.shake = Math.max(state.shake, 1.4);
+    keepBossOutsideShield();
+    return;
+  }
   state.hp = Math.max(0, state.hp - dmg);
-  state.iFrames = 0.7;
+  state.iFrames = 0.95;
   state.shake = Math.max(state.shake, 2.8);
-  const dir = Math.sign(state.px - boss.x) || -state.facing;
-  state.px = clamp(state.px + dir * 18, FLOOR_L, FLOOR_R);
   syncHud();
+  if (opts.ice) noteIceHit();
   if (state.hp <= 0) {
     showBanner("倒下", 1.2);
     setTimeout(() => { if (mode === "play") endFight(false); }, 800);
@@ -1421,55 +2396,85 @@ function updateBoss(dt) {
   if (fight !== "boss") return;
   if (boss.hitFlash > 0) boss.hitFlash -= dt;
   if (boss.hitCd > 0) boss.hitCd -= dt;
+  if (boss.stealCd > 0) boss.stealCd -= dt;
   boss.t += dt;
 
   if (boss.fx) {
     boss.fx.options.x = boss.x;
-    boss.fx.options.y = GROUND;
+    boss.fx.options.y = bossFeetY();
     boss.fx.options.flip = boss.facing < 0;
     boss.fx.update(dt);
   }
 
-  if (boss.phase === "dead") return;
+  if (boss.phase === "dead") {
+    boss.warn = 0;
+    boss.aimX = null;
+    boss.skill = null;
+    return;
+  }
 
   const dx = state.px - boss.x;
-  boss.facing = dx >= 0 ? 1 : -1;
   const dist = Math.abs(dx);
 
   if (boss.phase === "idle") {
-    if (dist > 54) boss.x = clamp(boss.x + boss.facing * 46 * dt, FLOOR_L + 30, FLOOR_R - 30);
-    else if (boss.t > 0.7) {
+    boss.facing = dx >= 0 ? 1 : -1;
+    boss.warn = 0;
+    boss.aimX = null;
+    // drift toward a comfortable casting band
+    if (dist > 190) boss.x = clamp(boss.x + boss.facing * 36 * dt, FLOOR_L + 30, FLOOR_R - 30);
+    else if (dist < 90) boss.x = clamp(boss.x - boss.facing * 30 * dt, FLOOR_L + 30, FLOOR_R - 30);
+    const idleGap = bossForm?.idleGap ?? 1.35;
+    if (boss.t > idleGap) {
+      const skill = pickBossSkill(dist);
+      const spec = (bossForm || currentBossForm()).skills[skill];
+      boss.skill = skill;
+      boss.lastSkill = skill;
+      boss.windDur = spec.wind;
+      boss.recoverDur = spec.recover;
+      lockBossAim();
       boss.phase = "wind";
       boss.t = 0;
+      showBanner(spec.label || "蓄力", Math.min(1.4, spec.wind * 0.7));
     }
   } else if (boss.phase === "wind") {
-    // squash telegraph — slime holds then lunges
-    if (boss.t >= 0.4) {
-      boss.phase = "lunge";
+    // red warn must read BEFORE the skill — start bright, then pulse harder
+    const u = clamp(boss.t / Math.max(0.2, boss.windDur), 0, 1);
+    boss.warn = 0.55 + 0.45 * u;
+    if (boss.t >= boss.windDur) {
+      boss.phase = "cast";
       boss.t = 0;
+      boss.warn = 0; // strip/laser clears the instant the skill fires
+      fireBossSkill();
     }
-  } else if (boss.phase === "lunge") {
-    boss.x = clamp(boss.x + boss.facing * 160 * dt, FLOOR_L + 30, FLOOR_R - 30);
-    if (boss.hitCd <= 0 && dist < 36) {
-      hurtPlayer(14);
-      boss.hitCd = 0.7;
-    }
-    if (boss.t >= 0.38) {
+  } else if (boss.phase === "cast") {
+    // vortex / boulder keep a soft landing mark; spikes & lance already telegraphed in wind
+    boss.warn = boss.skill === "boulder" || boss.skill === "vortex" ? 0.7 : 0;
+    if (boss.t >= 0.45) {
       boss.phase = "recover";
       boss.t = 0;
+      boss.warn = 0;
+      // keep aimX for lingering zone DoT; clear for projectiles
+      if (boss.skill === "boulder" || boss.skill === "lance") boss.aimX = null;
     }
   } else if (boss.phase === "recover") {
-    if (boss.t >= 0.65) {
+    boss.warn = 0;
+    if (boss.t >= boss.recoverDur) {
       boss.phase = "idle";
       boss.t = 0;
+      boss.skill = null;
+      boss.aimX = null;
+      boss.warnX0 = null;
+      boss.warnX1 = null;
     }
   }
 
-  // body bump while idle
-  if (boss.phase === "idle" && boss.hitCd <= 0 && dist < 28) {
-    hurtPlayer(10);
-    boss.hitCd = 0.9;
+  // light bump if you walk into it
+  if (boss.phase === "idle" && boss.hitCd <= 0 && dist < 24) {
+    hurtPlayer(bossForm?.contact ?? 5);
+    boss.hitCd = bossStage >= BOSS_COUNT ? 0.7 : 1.1;
   }
+
+  keepBossOutsideShield();
 }
 
 function readMove() {
@@ -1537,8 +2542,22 @@ function update(dt) {
   if (state.iFrames > 0) state.iFrames -= dt;
   if (state.dodgeCd > 0) state.dodgeCd -= dt;
   if (state.shake > 0) state.shake = Math.max(0, state.shake - dt * 10);
+  if (state.freezeT > 0) {
+    state.freezeT = Math.max(0, state.freezeT - dt);
+    state.vy = 0;
+    state.moving = false;
+  }
 
   if (fight === "train") dummy.step(dt);
+
+  if (state.freezeT > 0) {
+    updateJump(dt);
+    updateShots(dt);
+    updateFxBag(dt);
+    updateFoeBurn(dt);
+    updateBoss(dt);
+    return;
+  }
 
   if (state.dodgeT > 0) {
     state.dodgeT -= dt;
@@ -1546,6 +2565,7 @@ function update(dt) {
     updateJump(dt);
     updateShots(dt);
     updateFxBag(dt);
+    updateFoeBurn(dt);
     updateBoss(dt);
     return;
   }
@@ -1583,8 +2603,8 @@ function update(dt) {
         atk.spiked = true;
       }
       if (!atk.groundHit && atk.t >= atk.hitAt) {
-        // follow DoT ticks from fxBag — skip the one-shot ground hit
-        if (!atk.conf.hitEvery) applyGroundHit(atk);
+        // follow DoT / shields skip the one-shot ground hit
+        if (!atk.conf.hitEvery && !atk.conf.noHit) applyGroundHit(atk);
         atk.groundHit = true;
         if (atk.charge) {
           atk.charge.stop();
@@ -1613,11 +2633,14 @@ function update(dt) {
     if (atk.t >= (atk.lock ?? atk.span.to)) {
       releaseAttack();
     }
-    // allow air control while attacking
+    // always allow dodge-out movement while casting (was locking grounded players in place)
     const mx = readMove();
-    if (mx && !onGround()) {
+    if (mx) {
       state.facing = mx > 0 ? 1 : -1;
-      state.px = clamp(state.px + mx * MOVE_SPD * 0.85 * dt, FLOOR_L, FLOOR_R);
+      state.moving = onGround();
+      const k = onGround() ? (atk.conf.moveFree ? 1 : 0.72) : 0.85;
+      state.px = clamp(state.px + mx * MOVE_SPD * k * dt, FLOOR_L, FLOOR_R);
+      if (onGround()) state.walkT += dt;
     }
   } else {
     const mx = readMove();
@@ -1632,6 +2655,7 @@ function update(dt) {
   updateJump(dt);
   updateShots(dt);
   updateFxBag(dt);
+  updateFoeBurn(dt);
   updateBoss(dt);
 }
 
@@ -1647,6 +2671,8 @@ function paintPose(f, x, y, flip, pose, flash = false) {
 }
 
 const groundBake = new Uint32Array(VW * VH);
+const starBake = new Uint32Array(VW * VH);
+let starReady = false;
 const floorGlow = [];
 (function bakeGround() {
   for (let y = 0; y < VH; y++) {
@@ -1665,10 +2691,75 @@ const floorGlow = [];
   }
 })();
 
+/** Bake starfield PNG into 0xAABBGGRR — crop solid black letterbox, then cover-scale to stage. */
+(function loadStarfield() {
+  const imgEl = new Image();
+  imgEl.decoding = "async";
+  imgEl.onload = () => {
+    const sw = imgEl.naturalWidth || imgEl.width;
+    const sh = imgEl.naturalHeight || imgEl.height;
+    const probe = document.createElement("canvas");
+    probe.width = sw;
+    probe.height = sh;
+    const pg = probe.getContext("2d", { willReadFrequently: true });
+    pg.imageSmoothingEnabled = false;
+    pg.drawImage(imgEl, 0, 0);
+    const src = pg.getImageData(0, 0, sw, sh).data;
+    const isBlack = (x, y) => {
+      const i = (y * sw + x) * 4;
+      return src[i + 3] < 10 || src[i] + src[i + 1] + src[i + 2] <= 14;
+    };
+    let L = 0, R = 0, T = 0, B = 0;
+    while (L < sw - 8 && Array.from({ length: sh }, (_, y) => y).every((y) => isBlack(L, y))) L++;
+    while (R < sw - 8 - L && Array.from({ length: sh }, (_, y) => y).every((y) => isBlack(sw - 1 - R, y))) R++;
+    while (T < sh - 8 && Array.from({ length: sw }, (_, x) => x).every((x) => isBlack(x, T))) T++;
+    while (B < sh - 8 - T && Array.from({ length: sw }, (_, x) => x).every((x) => isBlack(x, sh - 1 - B))) B++;
+    const cw = Math.max(8, sw - L - R);
+    const ch = Math.max(8, sh - T - B);
+    // cover-scale cropped content into the stage
+    const scale = Math.max(VW / cw, VH / ch);
+    const dw = Math.ceil(cw * scale);
+    const dh = Math.ceil(ch * scale);
+    const dx = ((VW - dw) / 2) | 0;
+    const dy = ((VH - dh) / 2) | 0;
+
+    const off = document.createElement("canvas");
+    off.width = VW;
+    off.height = VH;
+    const g = off.getContext("2d", { willReadFrequently: true });
+    g.imageSmoothingEnabled = false;
+    g.fillStyle = "#0e0a18";
+    g.fillRect(0, 0, VW, VH);
+    g.drawImage(imgEl, L, T, cw, ch, dx, dy, dw, dh);
+    const data = g.getImageData(0, 0, VW, VH).data;
+    for (let i = 0; i < VW * VH; i++) {
+      const o = i * 4;
+      // force opaque so composite never shows canvas letterbox black
+      starBake[i] = (0xff << 24) | (data[o + 2] << 16) | (data[o + 1] << 8) | data[o];
+    }
+    // dark violet floor strip so feet / shadows still read on the starfield
+    for (let y = GROUND - 2; y < VH; y++) {
+      for (let x = 0; x < VW; x++) {
+        const below = y > GROUND;
+        const rim = y >= GROUND - 2 && y <= GROUND;
+        let r = 22, g2 = 16, b = 36;
+        if (rim) { r = 58; g2 = 42; b = 88; }
+        else if (below && ((x + y) & 7) === 0) { r = 28; g2 = 20; b = 44; }
+        starBake[y * VW + x] = (0xff << 24) | (b << 16) | (g2 << 8) | r;
+      }
+    }
+    starReady = true;
+  };
+  imgEl.onerror = () => { starReady = false; };
+  imgEl.src = new URL("./assets/starfield.png", import.meta.url).href;
+})();
+
 function drawGround(f) {
-  f.color.set(groundBake);
+  const useStars = starReady;
+  f.color.set(useStars ? starBake : groundBake);
   f.light.fill(0);
-  for (let i = 0; i < floorGlow.length; i++) f.light[floorGlow[i]] = 0xff182038;
+  const glow = useStars ? 0xff241848 : 0xff182038;
+  for (let i = 0; i < floorGlow.length; i++) f.light[floorGlow[i]] = glow;
 }
 
 function drawShadow(f, x, y, w = 12) {
@@ -1684,6 +2775,97 @@ function drawShadow(f, x, y, w = 12) {
   }
 }
 
+/** Beat-em-up style danger oval — fills while the boss winds up. */
+function blendWarnPx(f, px, py, a, rgb) {
+  if (px < 0 || py < 0 || px >= VW || py >= VH || a <= 0) return;
+  const i = py * VW + px;
+  const prev = f.color[i];
+  const pa = prev >>> 24;
+  if (a > pa) f.color[i] = ((a | 0) << 24) | rgb;
+  const li = f.light[i];
+  const lr = Math.min(255, (li & 255) + ((a * 0.45) | 0));
+  f.light[i] = (li & 0xffffff00) | lr;
+}
+
+function drawWarnZone(f, x, progress) {
+  const cx = x | 0;
+  const cy = GROUND + 1;
+  const k = clamp(progress, 0, 1);
+  const rx = 14 + 12 * k;
+  const ry = 4 + 3 * k;
+  const pulse = 0.65 + 0.35 * Math.sin(state.time * 14);
+  const rim = 0x000018c8; // deep red
+  const fill = 0x00000c48;
+  for (let dy = -Math.ceil(ry); dy <= Math.ceil(ry); dy++) {
+    const py = cy + dy;
+    if (py < 0 || py >= VH) continue;
+    for (let dx = -Math.ceil(rx); dx <= Math.ceil(rx); dx++) {
+      const u = (dx * dx) / (rx * rx) + (dy * dy) / (ry * ry);
+      if (u > 1) continue;
+      const px = cx + dx;
+      if (px < 0 || px >= VW) continue;
+      const edge = u > 0.7;
+      const a = edge
+        ? Math.min(220, (140 + 80 * k) * pulse)
+        : Math.min(160, 36 + 90 * k * (1 - u));
+      blendWarnPx(f, px, py, a, edge ? rim : fill);
+    }
+  }
+}
+
+/** Long floor strip for ice spikes / line AOEs. */
+function drawWarnStrip(f, x0, x1, progress) {
+  const a0 = Math.min(x0, x1) | 0;
+  const a1 = Math.max(x0, x1) | 0;
+  const k = clamp(progress, 0, 1);
+  const pulse = 0.7 + 0.3 * Math.sin(state.time * 16);
+  const cy = GROUND + 1;
+  const half = 5 + 3 * k;
+  const rim = 0x000020e0;
+  const fill = 0x00001070;
+  for (let x = a0; x <= a1; x++) {
+    for (let dy = -half; dy <= half; dy++) {
+      const t = Math.abs(dy) / half;
+      const edge = t > 0.72 || x === a0 || x === a1;
+      const a = edge
+        ? Math.min(230, (150 + 70 * k) * pulse)
+        : Math.min(150, 40 + 80 * k * (1 - t));
+      blendWarnPx(f, x, cy + dy, a, edge ? rim : fill);
+    }
+  }
+  // leading tip marker
+  const tip = (x1 > x0 ? a1 : a0);
+  for (let dy = -half - 2; dy <= half + 2; dy++) {
+    blendWarnPx(f, tip, cy + dy, Math.min(240, 180 * pulse * k), rim);
+  }
+}
+
+/** Infrared aim laser for ice spears — chest-height beam boss → lock. */
+function drawWarnLaser(f, x0, x1, y, progress) {
+  const a0 = Math.min(x0, x1) | 0;
+  const a1 = Math.max(x0, x1) | 0;
+  const cy = (y ?? GROUND - 28) | 0;
+  const k = clamp(progress, 0, 1);
+  const pulse = 0.55 + 0.45 * Math.sin(state.time * 22);
+  const core = 0x000028ff;
+  const glow = 0x000014c8;
+  for (let x = a0; x <= a1; x++) {
+    const u = (x - a0) / Math.max(1, a1 - a0);
+    // dashed IR feel near full charge
+    if (k < 0.85 && ((x + ((state.time * 40) | 0)) & 7) > 5) continue;
+    blendWarnPx(f, x, cy, Math.min(255, (200 + 55 * k) * pulse), core);
+    blendWarnPx(f, x, cy - 1, Math.min(180, (90 + 60 * k) * pulse * (0.6 + 0.4 * u)), glow);
+    blendWarnPx(f, x, cy + 1, Math.min(180, (90 + 60 * k) * pulse * (0.6 + 0.4 * u)), glow);
+  }
+  // muzzle + lock dots
+  blendWarnPx(f, a0, cy, 255, 0x00ffffff);
+  blendWarnPx(f, a1, cy, Math.min(255, 220 * pulse), core);
+  for (let i = -2; i <= 2; i++) {
+    blendWarnPx(f, a1 + i, cy - 2, 160 * k, glow);
+    blendWarnPx(f, a1 + i, cy + 2, 160 * k, glow);
+  }
+}
+
 function drawDummy(f) {
   drawShadow(f, train.x, GROUND + 1, 12);
   dummy.draw(f.color, VW, VH, train.x, GROUND, false);
@@ -1691,12 +2873,18 @@ function drawDummy(f) {
 }
 
 function drawBossBody(f) {
-  if (!boss.fx) return;
-  if (boss.phase === "dead" && boss.t > 1.2 && ((boss.t * 10) | 0) % 2 === 0) return;
-  if (boss.hitFlash > 0 && ((boss.hitFlash * 28) | 0) % 2 === 0) return;
-  drawShadow(f, boss.x, GROUND + 1, 16);
+  if (!boss.fx || !boss.visible) return;
+  // death: rapid flicker while being sucked into the void
+  if (boss.phase === "dead") {
+    if (((boss.t * 22) | 0) % 2 === 0) return;
+  } else if (boss.hitFlash > 0 && ((boss.hitFlash * 28) | 0) % 2 === 0) {
+    return;
+  }
+  const shadowW = boss.phase === "dead" ? Math.max(4, 16 - (boss.t * 18) | 0) : 16;
+  drawShadow(f, boss.x, GROUND + 1, shadowW);
+  const by = bossFeetY();
   boss.fx.options.x = boss.x;
-  boss.fx.options.y = GROUND;
+  boss.fx.options.y = by;
   boss.fx.options.flip = boss.facing < 0;
   boss.fx.draw(f, "back");
   boss.fx.draw(f, "front");
@@ -1742,6 +2930,7 @@ function drawPlayer(f, playerX) {
 
 function drawBag(f) {
   for (const bag of fxBag) {
+    if (bag.kind === "lifeDrain") continue;
     bag.fx.options.x = bag.x;
     bag.fx.options.y = bag.y;
     bag.fx.options.flip = bag.flip;
@@ -1753,7 +2942,10 @@ function drawBag(f) {
     s.fx.options.flip = s.face < 0;
     s.fx.draw(f, "back");
   }
-  for (const bag of fxBag) bag.fx.draw(f, "front");
+  for (const bag of fxBag) {
+    if (bag.kind === "lifeDrain") drawLifeDrain(f, bag);
+    else bag.fx.draw(f, "front");
+  }
   for (const s of shots) s.fx.draw(f, "front");
 }
 
@@ -1765,6 +2957,17 @@ function render() {
   const sh = state.shake;
   const ox = sh ? ((Math.random() - 0.5) * sh) | 0 : 0;
   const oy = sh ? ((Math.random() - 0.5) * sh) | 0 : 0;
+
+  // skill telegraphs: oval / strip / IR laser (warn-only during wind, cleared on cast)
+  if (fight === "boss" && boss.warn > 0) {
+    if (boss.skill === "lance" && boss.warnX0 != null && boss.warnX1 != null) {
+      drawWarnLaser(f, boss.warnX0, boss.warnX1, boss.warnY ?? GROUND - 28, boss.warn);
+    } else if (boss.skill === "spikes" && boss.warnX0 != null && boss.warnX1 != null) {
+      drawWarnStrip(f, boss.warnX0, boss.warnX1, boss.warn);
+    } else if (boss.aimX != null) {
+      drawWarnZone(f, boss.aimX, boss.warn);
+    }
+  }
 
   const playerX = state.attack ? attackFeetX(state.attack) : state.px;
   const otherX = foeX();
@@ -1783,9 +2986,34 @@ function render() {
   }
   drawBag(f);
 
-  composite(f, img.data, null);
-  if (ox || oy) ctx.clearRect(0, 0, VW, VH);
+  composite(f, img.data, starReady ? starBake : groundBake);
+  // shake without clearRect — avoids black letterbox strips on the edges
   ctx.putImageData(img, ox, oy);
+  if (ox || oy) {
+    // fill the uncovered strip with the same backdrop so edges never go black
+    const bak = starReady ? starBake : groundBake;
+    const fill = (x0, y0, w, h) => {
+      if (w <= 0 || h <= 0) return;
+      const row = new Uint8ClampedArray(w * 4);
+      for (let y = 0; y < h; y++) {
+        const sy = clamp(y0 + y - oy, 0, VH - 1);
+        for (let x = 0; x < w; x++) {
+          const sx = clamp(x0 + x - ox, 0, VW - 1);
+          const c = bak[sy * VW + sx];
+          const i = x * 4;
+          row[i] = c & 255;
+          row[i + 1] = (c >>> 8) & 255;
+          row[i + 2] = (c >>> 16) & 255;
+          row[i + 3] = 255;
+        }
+        ctx.putImageData(new ImageData(row, w, 1), x0, y0 + y);
+      }
+    };
+    if (ox > 0) fill(0, 0, ox, VH);
+    if (ox < 0) fill(VW + ox, 0, -ox, VH);
+    if (oy > 0) fill(0, 0, VW, oy);
+    if (oy < 0) fill(0, VH + oy, VW, -oy);
+  }
 }
 
 const SLOT_KEYS = ["Digit1", "Digit2", "Digit3", "Digit4", "Digit5", "Digit6"];
@@ -1839,9 +3067,13 @@ document.addEventListener("visibilitychange", () => {
 
 $("#class-mage")?.addEventListener("click", () => setHeroClass("mage"));
 $("#class-storm")?.addEventListener("click", () => setHeroClass("storm"));
+$("#class-arcane")?.addEventListener("click", () => setHeroClass("arcane"));
 $("#start-train").addEventListener("click", () => openSkillPicker("train"));
-$("#start-boss").addEventListener("click", () => openSkillPicker("boss"));
-$("#again").addEventListener("click", () => openSkillPicker(fight));
+$("#start-boss").addEventListener("click", () => begin("boss"));
+$("#again").addEventListener("click", () => {
+  if (fight === "boss") begin("boss");
+  else openSkillPicker(fight);
+});
 $("#resume").addEventListener("click", resumeGame);
 $("#quit").addEventListener("click", quitToTitle);
 $("#over-quit").addEventListener("click", quitToTitle);
@@ -1856,8 +3088,9 @@ preview = new SkillPreview($("#preview"));
 
 let last = performance.now();
 function loop(now) {
-  const dt = Math.min(0.05, (now - last) / 1000);
+  const dt = Math.min(0.033, (now - last) / 1000);
   last = now;
+  const t0 = performance.now();
   try {
     if (mode === "skills") {
       preview?.tick(dt);
@@ -1870,6 +3103,15 @@ function loop(now) {
     }
   } catch (err) {
     console.error(err);
+    // emergency: dump combat FX so a bad effect can't keep freezing frames
+    clearBossAtkFx();
+    while (fxBag.length) {
+      try { fxBag.pop().fx.stop?.(); } catch { /* ignore */ }
+    }
+  }
+  // only dump boss zones on a hitch — keep player missiles/shots in flight
+  if (performance.now() - t0 > 40) {
+    clearBossAtkFx();
   }
   requestAnimationFrame(loop);
 }

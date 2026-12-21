@@ -67,9 +67,11 @@ export function createFx(mod, o = {}) {
     update(dt) {
       t += dt;
       if (!impl.update) return;
-      // simulations step at simHz or finer whatever the caller's frame rate, so they look the same everywhere
-      const n = Math.max(1, Math.ceil(dt * simHz - 1e-9));
-      for (let i = 0; i < n; i++) impl.update(dt / n, opts);
+      // simulations step at simHz; hard-cap substeps so a hitch can't cascade into a freeze
+      // lite combat FX always take a single coarse step
+      const step = Math.min(dt, opts.lite ? 0.04 : 0.05);
+      const n = opts.lite ? 1 : Math.min(2, Math.max(1, Math.ceil(step * simHz - 1e-9)));
+      for (let i = 0; i < n; i++) impl.update(step / n, opts);
     },
     draw(frame, layer) {
       const p = painterFor(frame);

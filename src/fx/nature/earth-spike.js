@@ -140,8 +140,10 @@ export function create(o) {
         // crumbling from the top: each band that goes turns to rubble
         if (t >= s.split) {
           const top = topAt(s);
-          while (s.top - top > 0.045 || (top <= s.cut + 1e-6 && s.top > s.cut + 1e-6)) {
+          // hard-cap: a bad top/s.top relation must never spin forever (freezes the tab)
+          for (let n = 0; n < 24 && (s.top - top > 0.045 || (top <= s.cut + 1e-6 && s.top > s.cut + 1e-6)); n++) {
             const u1 = s.top, u0 = Math.max(top, s.top - 0.11);
+            if (!(u0 < u1 - 1e-9)) { s.top = Math.min(s.top, top); break; }
             crumble(s, u0, u1);
             s.top = u0;
             if (u0 <= s.cut + 1e-6) break;

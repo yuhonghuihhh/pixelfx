@@ -19,10 +19,12 @@ export const meta = {
     sparks: ["#fff3a6", "#ffe26b", "#ff8a2a", "#f2561d"],
     size: 11,
     seed: 11,
+    // combat: land this many local-px along throw (flip handles left/right)
+    toX: undefined,
   },
 };
 
-const X0 = 6, Y0 = -26, VX = 220, VY = -170, G = 860;
+const X0 = 6, Y0 = -26, VX0 = 220, VY = -170, G = 860;
 // the boulder's own surface, turning with it: a few shallow pits, a mossy rim along one side
 function surface(p, x, y, r, a, S, M) {
   const c = Math.cos(a), s = Math.sin(a), at = (u, v) => [x + (u * c - v * s) * r, y + (u * s + v * c) * r];
@@ -41,7 +43,10 @@ export function create(o) {
   const DUST = mix(S[6], hex("#9a8f86"), 0.4), DUST2 = mix(S[5], hex("#7a7068"), 0.35);
   const ps = new Particles({ rng: R, ground: floor, sparks: o.sparks }), MOSSC = [hex("#1f3a1e"), hex("#3f7a2c"), hex("#7cb83a")];
   const bits = new Bits({ ground: floor }), lights = new Lights(), shape = stoneShape(R, 8);
-  const tHit = (-VY + Math.sqrt(VY * VY - 2 * G * (Y0 + RAD * 0.8))) / G, xHit = X0 + VX * tHit;
+  const tHit = (-VY + Math.sqrt(VY * VY - 2 * G * (Y0 + RAD * 0.8))) / G;
+  // stretch the arc so it smashes on toX (player) instead of the gallery default
+  const xHit = o.toX != null ? Math.max(36, o.toX) : X0 + VX0 * tHit;
+  const VX = (xHit - X0) / Math.max(0.08, tHit);
   let t = 0, hit = false, thrown = false;
   const at = (tt) => [X0 + VX * tt, Y0 + VY * tt + 0.5 * G * tt * tt];
   const rock = (b) => bits.add({ ...b, pts: stoneShape(R) });
@@ -63,6 +68,7 @@ export function create(o) {
       if (!hit && t >= tHit) {
         hit = true;
         const x = xHit, y = -RAD * 0.6;
+        try { o.onImpact?.(x); } catch { /* ignore */ }
         lights.add(x, y, 36, WHITE, 0.75, 0.1);
         lights.add(x, y, 60, hex("#ffb060"), 0.45, 0.5);
         // big chunks of the boulder, thrown up and on, spinning
