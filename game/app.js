@@ -65,6 +65,10 @@ const DODGE_SPD = 420;
 const DODGE_TIME = 0.22;
 const DODGE_CD = 0.55;
 const DODGE_IFRAMES = 0.28;
+/** Ice lance / low hazards: jump above this py to clear (peak jump ~44). */
+const LANCE_Y = GROUND - 16;
+const LANCE_JUMP_CLEAR = 20;
+const SPIKE_JUMP_CLEAR = 18;
 const DUMMY_X = 460;
 
 const $ = (s, r = document) => r.querySelector(s);
@@ -326,7 +330,7 @@ const BOSS_FORMS = [
     skills: {
       lance: { wind: 1.35, recover: 0.85, close: 0.2, mid: 0.4, far: 0.55, label: "冰枪" },
       // long wind so the red strip reads clearly before spikes erupt
-      spikes: { wind: 2.35, recover: 1.25, close: 0.5, mid: 0.35, far: 0.25, label: "冰刺" },
+      spikes: { wind: 2.6, recover: 1.25, close: 0.5, mid: 0.35, far: 0.25, label: "冰刺" },
       vortex: { wind: 1.85, recover: 1.35, close: 0.4, mid: 0.4, far: 0.3, label: "暴风雪漩涡" },
     },
   },
@@ -391,7 +395,8 @@ function lockBossAim() {
   boss.facing = state.px >= boss.x ? 1 : -1;
   boss.aimX = clamp(state.px, FLOOR_L + 24, FLOOR_R - 24);
   boss.warn = 0;
-  boss.warnY = GROUND - 28; // chest-height IR / spear lane
+  // low thigh-height lane — jump clears it
+  boss.warnY = LANCE_Y;
   if (boss.skill === "lance") {
     // full-screen straight shot — no range cap
     boss.warnX0 = boss.x;
@@ -644,12 +649,11 @@ function spawnBossBoulder() {
   );
 }
 
-/** One ice spear at a time — full-lane chest-height shot, no boom VFX. */
+/** One ice spear — low lane; jump above LANCE_JUMP_CLEAR to dodge. */
 function spawnBossIceLance() {
   const face = boss.facing || (state.px >= boss.x ? 1 : -1);
   const x = boss.x + face * 18;
-  // player body height — never use jellyfish yOff (that flies over the head)
-  const y = boss.warnY ?? (GROUND - 28);
+  const y = boss.warnY ?? LANCE_Y;
   const seed = (Math.random() * 1e6) | 0;
   shots.push({
     x,
@@ -660,17 +664,18 @@ function spawnBossIceLance() {
     stream: false,
     bossShot: true,
     iceHit: true,
+    jumpClear: LANCE_JUMP_CLEAR,
     hurt: bossDmg(15),
     fx: combatFx(iceLance, {
       x,
       y,
       flip: face < 0,
       seed,
-      length: 36,
+      length: 34,
       simHz: 30,
     }),
     boomFx: null,
-    hitR: 36,
+    hitR: 32,
     age: 0,
   });
   state.shake = Math.max(state.shake, 1.2);
@@ -690,7 +695,8 @@ function spawnBossIceSpikes() {
       flip,
       seed: (Math.random() * 1e6) | 0,
       reach,
-      height: 52,
+      // short enough that a normal jump clears the tips
+      height: 28,
       simHz: 24,
     }),
     ox,
@@ -701,8 +707,9 @@ function spawnBossIceSpikes() {
       uncap: true,
       bossAtk: true,
       iceHit: true,
+      jumpClear: SPIKE_JUMP_CLEAR,
       hurtEvery: 0.35,
-      hurtEveryAfter: 0.4,
+      hurtEveryAfter: 0.45,
       hurtDmg: bossDmg(12),
       hurtReach: 28,
       hurtAimX: end,
@@ -711,6 +718,7 @@ function spawnBossIceSpikes() {
   );
   setTimeout(() => {
     if (fight !== "boss" || mode !== "play") return;
+    if (state.py >= SPIKE_JUMP_CLEAR) return; // jumped over
     const a = Math.min(ox, end) - 20;
     const b = Math.max(ox, end) + 20;
     if (state.px >= a && state.px <= b) hurtPlayer(bossDmg(12), { ice: true });
@@ -1832,6 +1840,7 @@ function parkFx(fx, x, y, flip, life = 2.2, extra = null) {
     hurtAimX: extra?.hurtAimX ?? null,
     hurtBeam: !!extra?.hurtBeam,
     iceHit: !!extra?.iceHit,
+    jumpClear: extra?.jumpClear ?? 0,
   });
   // drop oldest non-flight FX first — never yank a flying missile mid-air
   while (fxBag.length > FX_BAG_MAX) {
@@ -2218,7 +2227,11 @@ function updateFxBag(dt) {
           const ax = bag.hurtAimX ?? bag.x;
           hit = Math.abs(px - ax) < bag.hurtReach;
         }
-        if (hit) hurtPlayer(bag.hurtDmg, { ice: !!bag.iceHit });
+        if (hit) {
+          // jump-clearable ground hazards (ice spikes)
+          if (bag.jumpClear > 0 && state.py >= bag.jumpClear) continue;
+          hurtPlayer(bag.hurtDmg, { ice: !!bag.iceHit });
+        }
       }
       if (bag.hurtAcc > bag.hurtEvery * 2) bag.hurtAcc = bag.hurtEvery;
     }
@@ -2322,6 +2335,9 @@ function updateShots(dt) {
     const hit = Math.abs(tx - s.x) < hitR || crossed;
     if (hit) {
       if (s.bossShot) {
+        // jump over the low spear lane — keep flying, no damage
+        const clear = s.jumpClear ?? LANCE_JUMP_CLEAR;
+        if (state.py >= clear) continue;
         hurtPlayer(s.hurt ?? bossDmg(12), { ice: !!s.iceHit });
         state.shake = Math.max(state.shake, 2.0);
       } else {
@@ -2437,18 +2453,20 @@ function updateBoss(dt) {
       showBanner(spec.label || "蓄力", Math.min(1.4, spec.wind * 0.7));
     }
   } else if (boss.phase === "wind") {
-    // red warn must read BEFORE the skill — start bright, then pulse harder
+    // red warn must read BEFORE the skill — full bright from the first frame
     const u = clamp(boss.t / Math.max(0.2, boss.windDur), 0, 1);
-    boss.warn = 0.55 + 0.45 * u;
+    boss.warn = boss.skill === "spikes" || boss.skill === "lance" ? 1 : 0.55 + 0.45 * u;
     if (boss.t >= boss.windDur) {
       boss.phase = "cast";
       boss.t = 0;
-      boss.warn = 0; // strip/laser clears the instant the skill fires
+      // spikes keep the strip until the ice actually erupts; lance laser clears on fire
+      boss.warn = boss.skill === "spikes" ? 1 : 0;
       fireBossSkill();
     }
   } else if (boss.phase === "cast") {
-    // vortex / boulder keep a soft landing mark; spikes & lance already telegraphed in wind
-    boss.warn = boss.skill === "boulder" || boss.skill === "vortex" ? 0.7 : 0;
+    if (boss.skill === "spikes") boss.warn = boss.t < 0.45 ? 1 : 0;
+    else if (boss.skill === "boulder" || boss.skill === "vortex") boss.warn = 0.7;
+    else boss.warn = 0;
     if (boss.t >= 0.45) {
       boss.phase = "recover";
       boss.t = 0;
@@ -2813,56 +2831,59 @@ function drawWarnZone(f, x, progress) {
   }
 }
 
-/** Long floor strip for ice spikes / line AOEs. */
+/** Long floor strip for ice spikes — thick bright red so it reads on starfield. */
 function drawWarnStrip(f, x0, x1, progress) {
   const a0 = Math.min(x0, x1) | 0;
   const a1 = Math.max(x0, x1) | 0;
   const k = clamp(progress, 0, 1);
-  const pulse = 0.7 + 0.3 * Math.sin(state.time * 16);
+  const pulse = 0.75 + 0.25 * Math.sin(state.time * 18);
   const cy = GROUND + 1;
-  const half = 5 + 3 * k;
-  const rim = 0x000020e0;
-  const fill = 0x00001070;
+  const half = 8 + 4 * k;
+  // 0xAABBGGRR — hot red on dark floors
+  const rim = 0x000038ff;
+  const fill = 0x000018e0;
+  const glow = 0x000060ff;
   for (let x = a0; x <= a1; x++) {
-    for (let dy = -half; dy <= half; dy++) {
-      const t = Math.abs(dy) / half;
-      const edge = t > 0.72 || x === a0 || x === a1;
+    for (let dy = -half - 2; dy <= half + 2; dy++) {
+      const t = Math.abs(dy) / (half + 2);
+      if (t > 1) continue;
+      const edge = Math.abs(dy) >= half - 1 || x === a0 || x === a1;
       const a = edge
-        ? Math.min(230, (150 + 70 * k) * pulse)
-        : Math.min(150, 40 + 80 * k * (1 - t));
+        ? Math.min(255, (200 + 55 * k) * pulse)
+        : Math.min(220, (70 + 120 * k * (1 - t)) * pulse);
       blendWarnPx(f, x, cy + dy, a, edge ? rim : fill);
     }
+    // floor bloom so the lane can't be missed
+    blendWarnPx(f, x, cy - half - 3, 90 * pulse * k, glow);
+    blendWarnPx(f, x, cy + half + 3, 90 * pulse * k, glow);
   }
-  // leading tip marker
-  const tip = (x1 > x0 ? a1 : a0);
-  for (let dy = -half - 2; dy <= half + 2; dy++) {
-    blendWarnPx(f, tip, cy + dy, Math.min(240, 180 * pulse * k), rim);
+  const tip = x1 > x0 ? a1 : a0;
+  for (let dy = -half - 4; dy <= half + 4; dy++) {
+    blendWarnPx(f, tip, cy + dy, Math.min(255, 230 * pulse), 0x00ffffff);
   }
 }
 
-/** Infrared aim laser for ice spears — chest-height beam boss → lock. */
+/** Infrared aim laser for ice spears — low jumpable lane. */
 function drawWarnLaser(f, x0, x1, y, progress) {
   const a0 = Math.min(x0, x1) | 0;
   const a1 = Math.max(x0, x1) | 0;
-  const cy = (y ?? GROUND - 28) | 0;
+  const cy = (y ?? LANCE_Y) | 0;
   const k = clamp(progress, 0, 1);
-  const pulse = 0.55 + 0.45 * Math.sin(state.time * 22);
+  const pulse = 0.6 + 0.4 * Math.sin(state.time * 22);
   const core = 0x000028ff;
   const glow = 0x000014c8;
   for (let x = a0; x <= a1; x++) {
     const u = (x - a0) / Math.max(1, a1 - a0);
-    // dashed IR feel near full charge
-    if (k < 0.85 && ((x + ((state.time * 40) | 0)) & 7) > 5) continue;
-    blendWarnPx(f, x, cy, Math.min(255, (200 + 55 * k) * pulse), core);
-    blendWarnPx(f, x, cy - 1, Math.min(180, (90 + 60 * k) * pulse * (0.6 + 0.4 * u)), glow);
-    blendWarnPx(f, x, cy + 1, Math.min(180, (90 + 60 * k) * pulse * (0.6 + 0.4 * u)), glow);
+    if (k < 0.9 && ((x + ((state.time * 40) | 0)) & 5) > 3) continue;
+    blendWarnPx(f, x, cy, Math.min(255, (210 + 45 * k) * pulse), core);
+    blendWarnPx(f, x, cy - 1, Math.min(200, (100 + 70 * k) * pulse * (0.6 + 0.4 * u)), glow);
+    blendWarnPx(f, x, cy + 1, Math.min(200, (100 + 70 * k) * pulse * (0.6 + 0.4 * u)), glow);
   }
-  // muzzle + lock dots
   blendWarnPx(f, a0, cy, 255, 0x00ffffff);
-  blendWarnPx(f, a1, cy, Math.min(255, 220 * pulse), core);
+  blendWarnPx(f, a1, cy, Math.min(255, 230 * pulse), core);
   for (let i = -2; i <= 2; i++) {
-    blendWarnPx(f, a1 + i, cy - 2, 160 * k, glow);
-    blendWarnPx(f, a1 + i, cy + 2, 160 * k, glow);
+    blendWarnPx(f, a1 + i, cy - 2, 180 * k, glow);
+    blendWarnPx(f, a1 + i, cy + 2, 180 * k, glow);
   }
 }
 
@@ -2958,17 +2979,6 @@ function render() {
   const ox = sh ? ((Math.random() - 0.5) * sh) | 0 : 0;
   const oy = sh ? ((Math.random() - 0.5) * sh) | 0 : 0;
 
-  // skill telegraphs: oval / strip / IR laser (warn-only during wind, cleared on cast)
-  if (fight === "boss" && boss.warn > 0) {
-    if (boss.skill === "lance" && boss.warnX0 != null && boss.warnX1 != null) {
-      drawWarnLaser(f, boss.warnX0, boss.warnX1, boss.warnY ?? GROUND - 28, boss.warn);
-    } else if (boss.skill === "spikes" && boss.warnX0 != null && boss.warnX1 != null) {
-      drawWarnStrip(f, boss.warnX0, boss.warnX1, boss.warn);
-    } else if (boss.aimX != null) {
-      drawWarnZone(f, boss.aimX, boss.warn);
-    }
-  }
-
   const playerX = state.attack ? attackFeetX(state.attack) : state.px;
   const otherX = foeX();
 
@@ -2985,6 +2995,17 @@ function render() {
     drawFoe();
   }
   drawBag(f);
+
+  // telegraphs on top so the red strip / IR laser can't hide under VFX
+  if (fight === "boss" && boss.warn > 0) {
+    if (boss.skill === "lance" && boss.warnX0 != null && boss.warnX1 != null) {
+      drawWarnLaser(f, boss.warnX0, boss.warnX1, boss.warnY ?? LANCE_Y, boss.warn);
+    } else if (boss.skill === "spikes" && boss.warnX0 != null && boss.warnX1 != null) {
+      drawWarnStrip(f, boss.warnX0, boss.warnX1, boss.warn);
+    } else if (boss.aimX != null) {
+      drawWarnZone(f, boss.aimX, boss.warn);
+    }
+  }
 
   composite(f, img.data, starReady ? starBake : groundBake);
   // shake without clearRect — avoids black letterbox strips on the edges
