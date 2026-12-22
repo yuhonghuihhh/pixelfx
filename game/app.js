@@ -158,6 +158,10 @@ const state = {
   time: 0,
   iceStacks: 0,
   freezeT: 0,
+  combo: 0,
+  comboT: 0,
+  buffT: 0, // perfect-dodge damage window
+  hitStop: 0,
 };
 
 function onGround() {
@@ -170,6 +174,63 @@ function tryJump() {
   if (state.attack && !state.attack.conf?.moveFree) return;
   state.vy = JUMP_SPD;
   state.py = Math.max(state.py, 0.01);
+}
+
+function inBossDangerLane() {
+  if (fight !== "boss") return false;
+  if (boss.warnX0 != null && boss.warnX1 != null && (boss.skill === "lance" || boss.skill === "spikes")) {
+    const a = Math.min(boss.warnX0, boss.warnX1) - 24;
+    const b = Math.max(boss.warnX0, boss.warnX1) + 24;
+    return state.px >= a && state.px <= b;
+  }
+  if (boss.aimX != null) return Math.abs(state.px - boss.aimX) < 52;
+  return Math.abs(state.px - boss.x) < 70;
+}
+
+/** Perfect dodge: slip the telegraph / first frames of a cast. */
+function canPerfectDodge() {
+  if (fight !== "boss" || boss.phase === "dead") return false;
+  if (boss.phase === "wind") {
+    // only the commit window — early dodge is free but not "perfect"
+    return boss.t >= boss.windDur - 0.45 && inBossDangerLane();
+  }
+  if (boss.phase === "cast") return boss.t < 0.28 && inBossDangerLane();
+  return false;
+}
+
+function onPerfectDodge() {
+  state.iFrames = Math.max(state.iFrames, 0.65);
+  state.buffT = 3.0;
+  state.combo = Math.max(1, state.combo) + 3;
+  state.comboT = 3.2;
+  state.shake = Math.max(state.shake, 3.6);
+  state.dodgeCd = Math.min(state.dodgeCd, 0.18);
+  // cancel uncommitted cast → long punish window
+  if (boss.phase === "wind") {
+    clearBossAtkFx();
+    boss.phase = "recover";
+    boss.t = 0;
+    boss.recoverDur = 1.15;
+    boss.warn = 0;
+    boss.skill = null;
+    boss.aimX = null;
+    boss.warnX0 = null;
+    boss.warnX1 = null;
+  }
+  parkFx(
+    combatFx(hitSpark, {
+      x: state.px,
+      y: playerFeetY() - 18,
+      seed: (Math.random() * 1e6) | 0,
+      height: 36,
+    }),
+    state.px,
+    playerFeetY() - 18,
+    false,
+    0.45,
+  );
+  showBanner("完美闪避", 0.65);
+  syncHud();
 }
 
 function tryDodge() {
@@ -189,6 +250,17 @@ function tryDodge() {
     state.vy = 90;
     state.py = 0.01;
   }
+  if (canPerfectDodge()) onPerfectDodge();
+}
+
+function notePlayerHit(baseDmg) {
+  state.combo += 1;
+  state.comboT = 2.4;
+  state.hitStop = Math.max(state.hitStop, state.combo >= 8 ? 0.055 : 0.03);
+  const buff = state.buffT > 0 ? 1.45 : 1;
+  const scale = buff * (1 + Math.min(0.55, (state.combo - 1) * 0.045));
+  syncHud();
+  return Math.max(1, Math.round(baseDmg * scale));
 }
 
 function playerFeetY() {
@@ -280,58 +352,56 @@ function bossDmg(base) {
 // Exactly 3 bosses: easy → mid → brutal final. VFX stay off mage kits.
 const BOSS_FORMS = [
   {
-    // 1: tutorial pressure — low HP, one slow telegraphed skill
+    // 1: readable tutorial — short gaps so you can practice perfect dodge
     name: "史莱姆",
     bg: "stars",
-    hp: 100,
-    idleGap: 2.1,
-    dmgMul: 0.65,
+    hp: 110,
+    idleGap: 1.15,
+    dmgMul: 0.7,
     contact: 3,
     healNext: 45,
     critter: slimeCritter,
     critterOpts: { hop: 18 },
     deathPal: ["#061412", "#0b2f2b", "#12594a", "#1f8f4f", "#47c752", "#a6f06a", "#f0ffd2", "#ffffff"],
     skills: {
-      acid: { wind: 2.4, recover: 2.0, close: 0.55, mid: 0.4, far: 0.25, label: "酸液" },
+      acid: { wind: 1.35, recover: 1.05, close: 0.55, mid: 0.4, far: 0.25, label: "酸液" },
     },
   },
   {
-    // 2: two skills, readable winds
+    // 2: two skills, tighter cadence
     name: "眼球",
     bg: "stars",
-    hp: 210,
-    idleGap: 1.45,
-    dmgMul: 1.0,
+    hp: 220,
+    idleGap: 0.85,
+    dmgMul: 1.05,
     contact: 5,
     healNext: 30,
     critter: eyeballCritter,
     critterOpts: { hover: 42 },
     deathPal: ["#06140c", "#0c2a14", "#1a4820", "#2a6a28", "#3fae3a", "#9be05a", "#e8ffb0", "#ffffff"],
     skills: {
-      boulder: { wind: 2.05, recover: 1.55, close: 0.2, mid: 0.45, far: 0.5, label: "巨石" },
-      spike: { wind: 1.75, recover: 1.25, close: 0.55, mid: 0.35, far: 0.2, label: "地刺" },
+      boulder: { wind: 1.25, recover: 0.95, close: 0.2, mid: 0.45, far: 0.5, label: "巨石" },
+      spike: { wind: 1.1, recover: 0.85, close: 0.55, mid: 0.35, far: 0.2, label: "地刺" },
     },
   },
   {
-    // 3: final 水母 — shadow kit, fat HP, fast cadence (short FX lives to avoid freezes)
+    // 3: final 水母 — aggressive but jumpable / perfect-dodgeable
     name: "水母",
     bg: "stars",
-    hp: 520,
-    idleGap: 0.7,
-    dmgMul: 1.55,
-    contact: 9,
+    hp: 480,
+    idleGap: 0.55,
+    dmgMul: 1.45,
+    contact: 8,
     healNext: 0,
     /** jellyfish origin sits high in the sprite — lift so tentacles hang to the floor */
     yOff: -52,
     critter: jellyfishCritter,
     critterOpts: {},
     deathPal: ["#151a3d", "#212f6b", "#2c58aa", "#3a8bd8", "#62c8f4", "#a6ecff", "#dcfbff", "#ffffff"],
-    // Ice kit: spear / spikes / vortex — no icicle fall.
     skills: {
-      lance: { wind: 1.35, recover: 0.85, close: 0.2, mid: 0.4, far: 0.55, label: "冰枪" },
-      // long wind so the red strip reads clearly before spikes erupt
-      spikes: { wind: 2.6, recover: 1.25, close: 0.5, mid: 0.35, far: 0.25, label: "冰刺" },
-      vortex: { wind: 1.85, recover: 1.35, close: 0.4, mid: 0.4, far: 0.3, label: "暴风雪漩涡" },
+      lance: { wind: 0.95, recover: 0.7, close: 0.2, mid: 0.4, far: 0.55, label: "冰枪" },
+      spikes: { wind: 1.55, recover: 0.95, close: 0.5, mid: 0.35, far: 0.25, label: "冰刺" },
+      vortex: { wind: 1.2, recover: 1.0, close: 0.4, mid: 0.4, far: 0.3, label: "暴风雪漩涡" },
     },
   },
 ];
@@ -1561,6 +1631,17 @@ function syncHud() {
     $("#boss-name").textContent = bossDisplayName();
     $("#boss-hp").style.transform = `scaleX(${clamp(boss.hp / boss.hpMax, 0, 1)})`;
   }
+  const comboEl = $("#combo");
+  if (comboEl) {
+    if (state.combo >= 2 && state.comboT > 0) {
+      comboEl.hidden = false;
+      const buff = state.buffT > 0 ? " · 强化" : "";
+      comboEl.textContent = `${state.combo} HIT${buff}`;
+      comboEl.classList.toggle("is-buff", state.buffT > 0);
+    } else {
+      comboEl.hidden = true;
+    }
+  }
 }
 
 function resetRun(kind) {
@@ -1582,6 +1663,10 @@ function resetRun(kind) {
   state.time = 0;
   state.iceStacks = 0;
   state.freezeT = 0;
+  state.combo = 0;
+  state.comboT = 0;
+  state.buffT = 0;
+  state.hitStop = 0;
   foeBurn.t = 0;
   foeBurn.acc = 0;
   fxBag.length = 0;
@@ -1657,7 +1742,7 @@ function syncHint() {
           : kit.basic === "missiles" ? "J飞弹"
             : "J挥剑";
   const names = loadout.map((id, i) => `${i + 1}${SKILL_INFO[id]?.name ?? id}`).join(" ");
-  $("#hint").textContent = `${kit.title} · A/D 移动 · W跳 · K闪避 · ${basic} · ${names} · Esc 暂停`;
+  $("#hint").textContent = `${kit.title} · A/D移动 · W跳 · K闪避(临击完美) · ${basic} · ${names} · Esc暂停`;
 }
 
 function pauseGame() {
@@ -2142,24 +2227,32 @@ function tryHitFoe(conf, opts = {}) {
     if (Math.abs(dx) > (conf.reach ?? 80)) return false;
   }
 
+  if (fight !== "train" && (boss.hp <= 0 || boss.phase === "dead")) return false;
+
+  const dealt = notePlayerHit(conf.dmg ?? 1);
+
   if (fight === "train") {
     train.hits += 1;
     dummy.hit({
-      push: conf.push ?? 2,
-      straw: conf.straw ?? 12,
+      push: (conf.push ?? 2) * (1 + Math.min(0.6, state.combo * 0.03)),
+      straw: (conf.straw ?? 12) + Math.min(10, state.combo),
       flash: 0.08,
       y: -26,
     });
-    state.shake = Math.max(state.shake, opts.shake ?? 1.4);
+    state.shake = Math.max(state.shake, (opts.shake ?? 1.4) + Math.min(1.2, state.combo * 0.05));
     syncHud();
     return true;
   }
 
-  if (boss.hp <= 0 || boss.phase === "dead") return false;
-  boss.hp = Math.max(0, boss.hp - conf.dmg);
-  boss.hitFlash = 0.18;
-  boss.x = clamp(boss.x + dir * 12, FLOOR_L + 40, FLOOR_R);
-  state.shake = Math.max(state.shake, opts.shake ?? 2.2);
+  boss.hp = Math.max(0, boss.hp - dealt);
+  boss.hitFlash = state.buffT > 0 ? 0.28 : 0.18;
+  const knock = 10 + Math.min(10, state.combo | 0) + (state.buffT > 0 ? 8 : 0);
+  boss.x = clamp(boss.x + dir * knock, FLOOR_L + 40, FLOOR_R);
+  // hard hits during wind can clip the cast short — reward aggression
+  if (boss.phase === "wind" && state.combo >= 6 && Math.random() < 0.22) {
+    boss.t = Math.max(boss.t, boss.windDur - 0.05);
+  }
+  state.shake = Math.max(state.shake, (opts.shake ?? 2.2) + Math.min(1.6, state.combo * 0.06));
   syncHud();
   if (boss.hp <= 0) {
     playBossDeath();
@@ -2400,6 +2493,10 @@ function hurtPlayer(dmg, opts = {}) {
   state.hp = Math.max(0, state.hp - dmg);
   state.iFrames = 0.95;
   state.shake = Math.max(state.shake, 2.8);
+  // getting hit breaks the flow
+  state.combo = 0;
+  state.comboT = 0;
+  state.buffT = 0;
   syncHud();
   if (opts.ice) noteIceHit();
   if (state.hp <= 0) {
@@ -2450,7 +2547,7 @@ function updateBoss(dt) {
       lockBossAim();
       boss.phase = "wind";
       boss.t = 0;
-      showBanner(spec.label || "蓄力", Math.min(1.4, spec.wind * 0.7));
+      // no skill-name spam — red telegraph is the read
     }
   } else if (boss.phase === "wind") {
     // red warn must read BEFORE the skill — full bright from the first frame
@@ -2556,10 +2653,25 @@ function update(dt) {
   if (mode === "pause" || mode === "title" || mode === "skills") return;
   if (mode === "over") return;
 
+  if (state.hitStop > 0) {
+    state.hitStop = Math.max(0, state.hitStop - dt);
+    // freeze the world briefly on chunky hits — keep rendering
+    if (state.shake > 0) state.shake = Math.max(0, state.shake - dt * 6);
+    return;
+  }
+
   state.time += dt;
   if (state.iFrames > 0) state.iFrames -= dt;
   if (state.dodgeCd > 0) state.dodgeCd -= dt;
   if (state.shake > 0) state.shake = Math.max(0, state.shake - dt * 10);
+  if (state.buffT > 0) state.buffT = Math.max(0, state.buffT - dt);
+  if (state.comboT > 0) {
+    state.comboT -= dt;
+    if (state.comboT <= 0) {
+      state.combo = 0;
+      syncHud();
+    }
+  }
   if (state.freezeT > 0) {
     state.freezeT = Math.max(0, state.freezeT - dt);
     state.vy = 0;
