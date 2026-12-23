@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+  <title>方块搬家</title>
+  <meta name="description" content="拖转 3D 体素目标 · 选色入槽 · 开火打掉同色方块">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css?v=76">
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+      "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+    }
+  }
+  </script>
+</head>
+<body>
+  <div id="app">
+    <header class="top">
+      <button type="button" class="icon-btn" id="btn-menu" title="关卡">☰</button>
+      <div class="titles">
+        <div class="brand">方块搬家</div>
+        <div class="level" id="level-label">选关</div>
+      </div>
+      <div class="right-tools">
+        <div class="stat" id="remain">剩余 0</div>
+      </div>
+    </header>
+
+    <div class="stage-wrap">
+      <canvas id="stage" aria-label="可旋转的 3D 目标"></canvas>
+      <p class="drag-hint" id="drag-hint">拖动画布旋转目标</p>
+    </div>
+
+    <div class="dock" id="dock" aria-label="凹槽与弹药"></div>
+
+    <div class="panel" id="menu">
+      <h1>方块搬家</h1>
+      <p class="lead">
+        拖转 3D 目标。点下面色块，上面有空凹槽就能装进去。<br>
+        入槽后自动开火打同色暴露方块。<br>
+        凹槽全满且消不掉 → 输。
+      </p>
+      <div class="level-list" id="level-list"></div>
+    </div>
+
+    <div class="panel" id="result" hidden>
+      <h1 id="result-title">打完了</h1>
+      <p id="result-sub"></p>
+      <div class="row">
+        <button type="button" class="btn ghost" id="btn-again">重来</button>
+        <button type="button" class="btn" id="btn-next">下一关</button>
+      </div>
+    </div>
+  </div>
+  <script type="module" src="app.js?v=79"></script>
+</body>
+</html>

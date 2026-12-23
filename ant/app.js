@@ -1,0 +1,784 @@
+/**
+ * 方块搬家
+ * 拖转 3D 体素目标 · 胶囊入炮位 · 自动开火打同色暴露方块
+ */
+import * as THREE from "three";
+import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import { LEVELS, PALETTE, NEST_SLOTS, buildAmmo } from "./levels.js";
+
+const $ = (s) => document.querySelector(s);
+const canvas = $("#stage");
+
+/** @type {'menu'|'play'|'won'|'lost'} */
+let mode = "menu";
+let levelIndex = 0;
+let boxSeq = 0;
+
+/** @type {{x:number,y:number,z:number,c:string,key:string,mesh?:THREE.Mesh}[]} */
+let voxels = [];
+let voxelMap = new Map(); // key -> voxel
+/** 5 列弹药，与上方 5 凹槽对齐；每列队首可点进空凹槽 */
+/** @type {{color:string,ants:number,id:string}[][]} */
+let cols = [];
+/** @type {({color:string,left:number,id:string}|null)[]} */
+let slots = [];
+/** @type {{mesh:THREE.Mesh, targetKey:string, color:string, slotId:string, t:number}[]} */
+let bullets = [];
+let fireCool = {}; // slotId -> cooldown
+let reserved = new Set();
+let loseArm = 0;
+let last = performance.now();
+
+let scene, camera, renderer, controls, root, bulletGroup;
+const CELL = 1;
+
+/* ---------- SFX（WebAudio 合成，清脆打击感） ---------- */
+let audioCtx = null;
+let hitTone = 0;
+
+function ensureAudio() {
+  if (audioCtx) return audioCtx;
+  const AC = window.AudioContext || window.webkitAudioContext;
+  if (!AC) return null;
+  audioCtx = new AC();
+  return audioCtx;
+}
+
+function unlockAudio() {
+  const ctx = ensureAudio();
+  if (!ctx) return;
+  if (ctx.state === "suspended") ctx.resume();
+}
+
+function tone(freq, dur, type, gain0, when = 0) {
+  const ctx = ensureAudio();
+  if (!ctx) return;
+  const t0 = ctx.currentTime + when;
+  const osc = ctx.createOscillator();
+  const g = ctx.createGain();
+  osc.type = type;
+  osc.frequency.setValueAtTime(freq, t0);
+  g.gain.setValueAtTime(Math.max(0.0001, gain0), t0);
+  g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+  osc.connect(g);
+  g.connect(ctx.destination);
+  osc.start(t0);
+  osc.stop(t0 + dur + 0.02);
+}
+
+function noiseBurst(dur, gain0, when = 0) {
+  const ctx = ensureAudio();
+  if (!ctx) return;
+  const n = Math.floor(ctx.sampleRate * dur);
+  const buf = ctx.createBuffer(1, n, ctx.sampleRate);
+  const data = buf.getChannelData(0);
+  for (let i = 0; i < n; i++) data[i] = (Math.random() * 2 - 1) * (1 - i / n);
+  const src = ctx.createBufferSource();
+  src.buffer = buf;
+  const g = ctx.createGain();
+  const t0 = ctx.currentTime + when;
+  g.gain.setValueAtTime(Math.max(0.0001, gain0), t0);
+  g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+  const bp = ctx.createBiquadFilter();
+  bp.type = "bandpass";
+  bp.frequency.value = 1800;
+  bp.Q.value = 0.8;
+  src.connect(bp);
+  bp.connect(g);
+  g.connect(ctx.destination);
+  src.start(t0);
+  src.stop(t0 + dur + 0.02);
+}
+
+/** 命中：短促噪声咔 + 下扫音调，连打有音阶跳跃 */
+function sfxHit() {
+  unlockAudio();
+  const ctx = ensureAudio();
+  if (!ctx) return;
+  hitTone = (hitTone + 1) % 5;
+  const base = 420 + hitTone * 55;
+  noiseBurst(0.045, 0.22);
+  tone(base * 1.6, 0.07, "triangle", 0.18);
+  tone(base, 0.11, "square", 0.09);
+  const t0 = ctx.currentTime;
+  const osc = ctx.createOscillator();
+  const g = ctx.createGain();
+  osc.type = "sine";
+  osc.frequency.setValueAtTime(base * 2.2, t0);
+  osc.frequency.exponentialRampToValueAtTime(base * 0.55, t0 + 0.09);
+  g.gain.setValueAtTime(0.16, t0);
+  g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.1);
+  osc.connect(g);
+  g.connect(ctx.destination);
+  osc.start(t0);
+  osc.stop(t0 + 0.12);
+}
+
+/** 开火：机关枪嗒嗒嗒 */
+function sfxFire() {
+  unlockAudio();
+  const ctx = ensureAudio();
+  if (!ctx) return;
+  const t0 = ctx.currentTime;
+  const jitter = 0.92 + Math.random() * 0.16;
+
+  // 金属短咔
+  const osc = ctx.createOscillator();
+  const og = ctx.createGain();
+  osc.type = "square";
+  osc.frequency.setValueAtTime(1400 * jitter, t0);
+  osc.frequency.exponentialRampToValueAtTime(180 * jitter, t0 + 0.028);
+  og.gain.setValueAtTime(0.09, t0);
+  og.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.032);
+  osc.connect(og);
+  og.connect(ctx.destination);
+  osc.start(t0);
+  osc.stop(t0 + 0.04);
+
+  // 枪口噪声冲
+  const n = Math.floor(ctx.sampleRate * 0.035);
+  const buf = ctx.createBuffer(1, n, ctx.sampleRate);
+  const data = buf.getChannelData(0);
+  for (let i = 0; i < n; i++) {
+    const env = Math.pow(1 - i / n, 1.8);
+    data[i] = (Math.random() * 2 - 1) * env;
+  }
+  const src = ctx.createBufferSource();
+  src.buffer = buf;
+  const bp = ctx.createBiquadFilter();
+  bp.type = "highpass";
+  bp.frequency.value = 900;
+  const ng = ctx.createGain();
+  ng.gain.setValueAtTime(0.16, t0);
+  ng.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.035);
+  src.connect(bp);
+  bp.connect(ng);
+  ng.connect(ctx.destination);
+  src.start(t0);
+  src.stop(t0 + 0.04);
+
+  // 低沉后座
+  const thump = ctx.createOscillator();
+  const tg = ctx.createGain();
+  thump.type = "sine";
+  thump.frequency.setValueAtTime(90 * jitter, t0);
+  thump.frequency.exponentialRampToValueAtTime(45, t0 + 0.04);
+  tg.gain.setValueAtTime(0.11, t0);
+  tg.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.05);
+  thump.connect(tg);
+  tg.connect(ctx.destination);
+  thump.start(t0);
+  thump.stop(t0 + 0.055);
+}
+
+/** 入槽：软扑 */
+function sfxSlot() {
+  unlockAudio();
+  tone(180, 0.08, "sine", 0.12);
+  tone(320, 0.06, "triangle", 0.08, 0.02);
+  noiseBurst(0.03, 0.08);
+}
+
+/** 胜利小叮当 */
+function sfxWin() {
+  unlockAudio();
+  tone(523, 0.12, "triangle", 0.12, 0);
+  tone(659, 0.12, "triangle", 0.12, 0.1);
+  tone(784, 0.18, "triangle", 0.14, 0.2);
+}
+
+/** 失败闷音 */
+function sfxLose() {
+  unlockAudio();
+  tone(160, 0.22, "sawtooth", 0.1);
+  tone(110, 0.28, "sine", 0.12, 0.05);
+}
+
+function hexOf(c) {
+  return PALETTE[c] || "#888";
+}
+
+/** 浅色胶囊用深字，避免看成「禁用」 */
+function inkOn(hex) {
+  const n = parseInt(hex.slice(1), 16);
+  const r = (n >> 16) & 255;
+  const g = (n >> 8) & 255;
+  const b = n & 255;
+  const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+  return lum > 0.62 ? "#1a1a28" : "#ffffff";
+}
+function keyOf(x, y, z) {
+  return `${x},${y},${z}`;
+}
+function freeSlots() {
+  return slots.filter((s) => !s).length;
+}
+
+function isExposed(v) {
+  const dirs = [
+    [1, 0, 0],
+    [-1, 0, 0],
+    [0, 1, 0],
+    [0, -1, 0],
+    [0, 0, 1],
+    [0, 0, -1],
+  ];
+  for (const [dx, dy, dz] of dirs) {
+    if (!voxelMap.has(keyOf(v.x + dx, v.y + dy, v.z + dz))) return true;
+  }
+  return false;
+}
+
+function findTargets(color) {
+  const list = [];
+  for (const v of voxels) {
+    if (v.c !== color) continue;
+    if (reserved.has(v.key)) continue;
+    if (!isExposed(v)) continue;
+    list.push(v);
+  }
+  return list;
+}
+
+function anySlotCanWork() {
+  if (bullets.length) return true;
+  for (const s of slots) {
+    if (s && findTargets(s.color).length) return true;
+  }
+  return false;
+}
+
+function isDeadlock() {
+  // 凹槽全满，且槽内颜色都打不到暴露方块 → 输
+  return freeSlots() === 0 && !anySlotCanWork();
+}
+
+/* ---------- three ---------- */
+function initThree() {
+  scene = new THREE.Scene();
+  scene.background = new THREE.Color(0xd5f0e8);
+
+  const w = canvas.clientWidth || 400;
+  const h = canvas.clientHeight || 400;
+  camera = new THREE.PerspectiveCamera(40, w / h, 0.1, 200);
+  camera.position.set(8, 7, 10);
+
+  renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false });
+  renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+  renderer.setSize(w, h, false);
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+
+  const amb = new THREE.AmbientLight(0xfff2e0, 1.05);
+  scene.add(amb);
+  const dir = new THREE.DirectionalLight(0xffffff, 1.2);
+  dir.position.set(8, 14, 10);
+  scene.add(dir);
+  const fill = new THREE.DirectionalLight(0xffd0b0, 0.4);
+  fill.position.set(-10, 6, -8);
+  scene.add(fill);
+  const hemi = new THREE.HemisphereLight(0xe8fff8, 0xffe0c0, 0.45);
+  scene.add(hemi);
+
+  root = new THREE.Group();
+  scene.add(root);
+  bulletGroup = new THREE.Group();
+  scene.add(bulletGroup);
+
+  controls = new OrbitControls(camera, canvas);
+  controls.enableDamping = true;
+  controls.dampingFactor = 0.08;
+  controls.enablePan = false;
+  controls.minDistance = 6;
+  controls.maxDistance = 22;
+  controls.target.set(0, 1.2, 0);
+  controls.update();
+
+  window.addEventListener("resize", onResize);
+  if (typeof ResizeObserver !== "undefined") {
+    new ResizeObserver(() => onResize()).observe(canvas.parentElement || canvas);
+  }
+}
+
+function onResize() {
+  const w = canvas.clientWidth || 400;
+  const h = canvas.clientHeight || 400;
+  camera.aspect = w / h;
+  camera.updateProjectionMatrix();
+  renderer.setSize(w, h, false);
+}
+
+function clearRoot() {
+  while (root.children.length) {
+    const m = root.children.pop();
+    m.geometry?.dispose?.();
+    m.material?.dispose?.();
+  }
+  while (bulletGroup.children.length) {
+    const m = bulletGroup.children.pop();
+    m.geometry?.dispose?.();
+    m.material?.dispose?.();
+  }
+  bullets = [];
+  reserved.clear();
+  fireCool = {};
+}
+
+function buildSculpture(list) {
+  clearRoot();
+  voxels = list.map((v) => ({
+    ...v,
+    key: keyOf(v.x, v.y, v.z),
+  }));
+  voxelMap = new Map(voxels.map((v) => [v.key, v]));
+
+  const geo = new THREE.BoxGeometry(CELL * 0.92, CELL * 0.92, CELL * 0.92);
+  // center already done in levels
+  let minY = Infinity;
+  for (const v of voxels) minY = Math.min(minY, v.y);
+
+  for (const v of voxels) {
+    const mat = new THREE.MeshStandardMaterial({
+      color: new THREE.Color(hexOf(v.c)),
+      roughness: 0.35,
+      metalness: 0.08,
+    });
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.position.set(v.x * CELL, (v.y - minY) * CELL + CELL / 2, v.z * CELL);
+    mesh.userData.key = v.key;
+    root.add(mesh);
+    v.mesh = mesh;
+    v.worldY = mesh.position.y;
+  }
+
+  // frame camera：看清模型，略留边距别撑满
+  const box = new THREE.Box3().setFromObject(root);
+  const size = box.getSize(new THREE.Vector3());
+  const center = box.getCenter(new THREE.Vector3());
+  controls.target.copy(center);
+  const span = Math.max(size.x, size.y, size.z, 1);
+  const dist = span * 1.55 + 2.5;
+  camera.position.set(center.x + dist * 0.75, center.y + dist * 0.42, center.z + dist * 0.85);
+  controls.minDistance = Math.max(4, dist * 0.55);
+  controls.maxDistance = dist * 2.8;
+  controls.update();
+}
+
+function removeVoxel(v) {
+  if (!v) return;
+  voxelMap.delete(v.key);
+  reserved.delete(v.key);
+  voxels = voxels.filter((x) => x.key !== v.key);
+  if (v.mesh) {
+    root.remove(v.mesh);
+    v.mesh.material.dispose();
+    // shared geo — don't dispose
+    v.mesh = null;
+  }
+}
+
+/* ---------- game UI ---------- */
+function syncHud() {
+  const lv = LEVELS[levelIndex];
+  $("#level-label").textContent = `第 ${lv.id} 关 · ${lv.name}`;
+  $("#remain").textContent = `剩余 ${voxels.length}`;
+}
+
+/** 5 列：上凹槽 + 下弹药对齐；队首可落入任意空凹槽 */
+function renderDock(flashIndex = -1) {
+  const el = $("#dock");
+  el.innerHTML = "";
+  const anyFree = freeSlots() > 0;
+  for (let c = 0; c < NEST_SLOTS; c++) {
+    const lane = document.createElement("div");
+    lane.className = "lane";
+
+    const s = slots[c];
+    const slot = document.createElement("div");
+    slot.className = "slot";
+    const queue = cols[c] || [];
+    if (s) {
+      slot.classList.add("is-filled");
+      if (findTargets(s.color).length > 0) slot.classList.add("is-firing");
+      if (c === flashIndex) slot.classList.add("is-just-in");
+      slot.style.background = hexOf(s.color);
+      const n = document.createElement("span");
+      n.className = "chip-n";
+      n.textContent = String(s.left);
+      slot.appendChild(n);
+    } else {
+      slot.classList.add("is-empty");
+    }
+    lane.appendChild(slot);
+
+    const cell = document.createElement("div");
+    cell.className = "col" + (queue.length ? "" : " is-empty");
+    const frontColor = queue[0]?.color;
+    const colorAlive = frontColor ? voxels.some((v) => v.c === frontColor) : false;
+    const canTake = mode === "play" && anyFree && queue.length > 0 && colorAlive;
+    const VISIBLE = 3; // 一列最多露出 3 个，多的用 +N；空位也占高
+    for (let depth = 0; depth < VISIBLE; depth++) {
+      const box = queue[depth];
+      if (box) {
+        const btn = document.createElement(depth === 0 ? "button" : "div");
+        if (depth === 0) btn.type = "button";
+        btn.className =
+          depth === 0
+            ? "box" + (canTake ? " is-ready" : " is-waiting")
+            : "box is-queued";
+        const bg = hexOf(box.color);
+        btn.style.background = bg;
+        btn.style.color = inkOn(bg);
+        btn.textContent = String(box.ants);
+        if (depth === 0) {
+          btn.dataset.col = String(c);
+          btn.setAttribute(
+            "aria-label",
+            canTake ? `装入空凹槽 ${box.ants}` : "没有空凹槽或暂不可用"
+          );
+        }
+        cell.appendChild(btn);
+      } else {
+        const ph = document.createElement("div");
+        ph.className = "box-ph";
+        ph.setAttribute("aria-hidden", "true");
+        cell.appendChild(ph);
+      }
+    }
+    const more = document.createElement("span");
+    more.className = "col-more";
+    const hidden = Math.max(0, queue.length - VISIBLE);
+    more.textContent = hidden > 0 ? `+${hidden}` : "";
+    cell.appendChild(more);
+    lane.appendChild(cell);
+    el.appendChild(lane);
+  }
+}
+
+function renderSlots(flashIndex = -1) {
+  renderDock(flashIndex);
+}
+function renderTray() {
+  renderDock();
+}
+
+/** 点某一列队首 → 落入任意一个空凹槽 */
+function takeFromCol(col) {
+  if (mode !== "play") return false;
+  const empty = slots.findIndex((s) => !s);
+  if (empty < 0) return false;
+  const queue = cols[col];
+  if (!queue?.length) return false;
+  const box = queue[0];
+  // 模型上已经没有这种颜色了，不能再装
+  if (!voxels.some((v) => v.c === box.color)) {
+    pruneAmmo();
+    renderDock();
+    return false;
+  }
+  queue.shift();
+  slots[empty] = { color: box.color, left: box.ants, id: box.id };
+  sfxSlot();
+  $("#drag-hint").hidden = true;
+  renderDock(empty);
+  loseArm = 0;
+  return true;
+}
+
+function bindTrayClicks() {
+  const el = $("#dock");
+  let lastAt = 0;
+  el.addEventListener(
+    "pointerup",
+    (e) => {
+      if (e.pointerType === "mouse" && e.button !== 0) return;
+      const btn = e.target.closest?.("button.box");
+      if (!btn || !el.contains(btn)) return;
+      const now = performance.now();
+      if (now - lastAt < 80) return;
+      lastAt = now;
+      const c = Number(btn.dataset.col);
+      if (!Number.isFinite(c)) return;
+      takeFromCol(c);
+    },
+    { passive: true }
+  );
+}
+
+function onHit(slotId) {
+  const idx = slots.findIndex((s) => s && s.id === slotId);
+  if (idx >= 0) {
+    const slot = slots[idx];
+    slot.left = Math.max(0, slot.left - 1);
+    if (slot.left <= 0) slots[idx] = null;
+  }
+  const changed = pruneAmmo();
+  syncHud();
+  if (changed || idx >= 0) renderDock();
+}
+
+function countNeed() {
+  const need = {};
+  for (const v of voxels) need[v.c] = (need[v.c] || 0) + 1;
+  return need;
+}
+
+function ammoSupply(color) {
+  let n = 0;
+  for (const s of slots) if (s && s.color === color) n += s.left;
+  for (const q of cols) for (const b of q) if (b.color === color) n += b.ants;
+  return n;
+}
+
+/** 模型上没了的颜色，槽和托盘立刻清掉；弹药数不超过剩余体素 */
+function pruneAmmo() {
+  const need = countNeed();
+  let changed = false;
+
+  for (let i = 0; i < slots.length; i++) {
+    const s = slots[i];
+    if (!s) continue;
+    if (!(need[s.color] > 0)) {
+      slots[i] = null;
+      changed = true;
+    }
+  }
+
+  for (let c = 0; c < cols.length; c++) {
+    const before = cols[c].length;
+    cols[c] = cols[c].filter((box) => need[box.color] > 0);
+    if (cols[c].length !== before) changed = true;
+  }
+
+  const colors = new Set([
+    ...Object.keys(need),
+    ...slots.filter(Boolean).map((s) => s.color),
+    ...cols.flatMap((q) => q.map((b) => b.color)),
+  ]);
+  for (const color of colors) {
+    const leftNeed = need[color] || 0;
+    let extra = ammoSupply(color) - leftNeed;
+    if (extra <= 0) continue;
+    changed = true;
+    for (let c = cols.length - 1; c >= 0 && extra > 0; c--) {
+      for (let j = cols[c].length - 1; j >= 0 && extra > 0; j--) {
+        if (cols[c][j].color !== color) continue;
+        const take = Math.min(cols[c][j].ants, extra);
+        cols[c][j].ants -= take;
+        extra -= take;
+        if (cols[c][j].ants <= 0) cols[c].splice(j, 1);
+      }
+    }
+    for (let i = 0; i < slots.length && extra > 0; i++) {
+      const s = slots[i];
+      if (!s || s.color !== color) continue;
+      const take = Math.min(s.left, extra);
+      s.left -= take;
+      extra -= take;
+      if (s.left <= 0) slots[i] = null;
+    }
+  }
+
+  // 取消打已经不存在颜色的子弹
+  for (const b of bullets) {
+    if ((need[b.color] || 0) <= 0) {
+      b._dead = true;
+      reserved.delete(b.targetKey);
+      changed = true;
+    }
+  }
+  return changed;
+}
+
+/** 把第 i 个炮位 DOM 中心映射到画面底部的 3D 开火点 */
+function muzzleWorldFromSlot(index) {
+  const els = document.querySelectorAll("#dock .slot");
+  const crect = canvas.getBoundingClientRect();
+  let ndcX = ((index + 0.5) / NEST_SLOTS) * 2 - 1;
+  if (els[index]) {
+    const r = els[index].getBoundingClientRect();
+    const cx = r.left + r.width / 2;
+    ndcX = ((cx - crect.left) / Math.max(1, crect.width)) * 2 - 1;
+  }
+  // 贴着画布下沿，对准这个炮位正上方
+  const ndcY = -0.88;
+  const unproj = new THREE.Vector3(ndcX, ndcY, 0.45).unproject(camera);
+  const dir = unproj.sub(camera.position).normalize();
+  return camera.position.clone().addScaledVector(dir, 4.2);
+}
+
+function fireFromSlots(dt) {
+  for (let i = 0; i < slots.length; i++) {
+    const s = slots[i];
+    if (!s || s.left <= 0) continue;
+    fireCool[s.id] = (fireCool[s.id] || 0) - dt;
+    if (fireCool[s.id] > 0) continue;
+
+    const inFlight = bullets.filter((b) => b.slotId === s.id).length;
+    if (inFlight >= s.left) continue;
+
+    const targets = findTargets(s.color);
+    if (!targets.length) continue;
+
+    const muzzle = muzzleWorldFromSlot(i);
+    targets.sort((a, b) => {
+      const da = a.mesh.position.distanceToSquared(muzzle);
+      const db = b.mesh.position.distanceToSquared(muzzle);
+      return da - db;
+    });
+    const t = targets[0];
+    reserved.add(t.key);
+    fireCool[s.id] = 0.038;
+
+    const geo = new THREE.SphereGeometry(0.2, 10, 10);
+    const mat = new THREE.MeshStandardMaterial({
+      color: hexOf(s.color),
+      emissive: hexOf(s.color),
+      emissiveIntensity: 0.7,
+    });
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.position.copy(muzzle);
+    bulletGroup.add(mesh);
+    bullets.push({
+      mesh,
+      targetKey: t.key,
+      color: s.color,
+      slotId: s.id,
+      speed: 56,
+    });
+    sfxFire();
+  }
+}
+
+function updateBullets(dt) {
+  for (const b of bullets) {
+    const v = voxelMap.get(b.targetKey);
+    if (!v || !v.mesh) {
+      b._dead = true;
+      reserved.delete(b.targetKey);
+      continue;
+    }
+    const target = v.mesh.position;
+    const pos = b.mesh.position;
+    const dir = target.clone().sub(pos);
+    const dist = dir.length();
+    if (dist < 0.35) {
+      removeVoxel(v);
+      onHit(b.slotId);
+      sfxHit();
+      b._dead = true;
+      continue;
+    }
+    dir.normalize().multiplyScalar(b.speed * dt);
+    pos.add(dir);
+  }
+  for (const b of bullets) {
+    if (!b._dead) continue;
+    bulletGroup.remove(b.mesh);
+    b.mesh.geometry.dispose();
+    b.mesh.material.dispose();
+  }
+  bullets = bullets.filter((b) => !b._dead);
+}
+
+function showResult(win) {
+  mode = win ? "won" : "lost";
+  if (win) sfxWin();
+  else sfxLose();
+  $("#result").hidden = false;
+  $("#result-title").textContent = win ? "打完了！" : "凹槽堵死了";
+  $("#result-sub").textContent = win
+    ? `${LEVELS[levelIndex].name} · 全部打掉`
+    : "5 个凹槽满了，槽里的颜色都打不到";
+  $("#btn-next").hidden = !win || levelIndex >= LEVELS.length - 1;
+  renderTray();
+}
+
+function startLevel(i) {
+  levelIndex = Math.max(0, Math.min(LEVELS.length - 1, i));
+  const lv = LEVELS[levelIndex];
+  // 每色拆成多盒小弹药，打乱后均分进 5 列
+  cols = Array.from({ length: NEST_SLOTS }, () => []);
+  buildAmmo(lv).forEach((b, i) => {
+    cols[i % NEST_SLOTS].push({
+      color: b.color,
+      ants: b.ants,
+      id: `b${++boxSeq}`,
+    });
+  });
+  slots = Array(NEST_SLOTS).fill(null);
+  mode = "play";
+  loseArm = 0;
+  buildSculpture(lv.voxels.map((v) => ({ ...v })));
+  syncHud();
+  renderSlots();
+  renderTray();
+  $("#menu").hidden = true;
+  $("#result").hidden = true;
+  $("#drag-hint").hidden = false;
+  onResize();
+}
+
+function buildMenu() {
+  const list = $("#level-list");
+  list.innerHTML = "";
+  LEVELS.forEach((lv, i) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "level-item";
+    btn.innerHTML = `<span class="no">${lv.id}</span><strong>${lv.name}</strong>`;
+    btn.onclick = () => startLevel(i);
+    list.appendChild(btn);
+  });
+}
+
+function tick(now) {
+  const dt = Math.min(0.033, (now - last) / 1000);
+  last = now;
+
+  controls?.update();
+
+  if (mode === "play") {
+    const before = slots.map((s) => (s ? `${s.id}:${s.left}` : "")).join("|")
+      + "#" + cols.map((q) => q.map((b) => b.color + b.ants).join(",")).join(";");
+    fireFromSlots(dt);
+    updateBullets(dt);
+    if (pruneAmmo()) {
+      /* 打光的颜色从槽/托盘清掉 */
+    }
+    const after = slots.map((s) => (s ? `${s.id}:${s.left}` : "")).join("|")
+      + "#" + cols.map((q) => q.map((b) => b.color + b.ants).join(",")).join(";");
+    if (before !== after) {
+      syncHud();
+      renderDock();
+    }
+
+    if (voxels.length === 0 && bullets.length === 0) {
+      pruneAmmo();
+      renderDock();
+      showResult(true);
+    } else {
+      loseArm += dt;
+      if (loseArm > 1.1) {
+        loseArm = 0;
+        if (isDeadlock()) showResult(false);
+      }
+    }
+  }
+
+  renderer.render(scene, camera);
+  requestAnimationFrame(tick);
+}
+
+$("#btn-menu").onclick = () => {
+  mode = "menu";
+  $("#menu").hidden = false;
+  $("#result").hidden = true;
+};
+$("#btn-again").onclick = () => startLevel(levelIndex);
+$("#btn-next").onclick = () => startLevel(levelIndex + 1);
+
+initThree();
+buildMenu();
+bindTrayClicks();
+window.addEventListener("pointerdown", unlockAudio, { once: true });
+requestAnimationFrame(tick);

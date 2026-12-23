@@ -27,6 +27,7 @@ createServer(async (req, res) => {
     res.writeHead(404).end("not found");
   }
 }).listen(PORT, () => {
+  console.log(`ant:     http://localhost:${PORT}/ant/`);
   console.log(`game:    http://localhost:${PORT}/game/`);
   console.log(`gallery: http://localhost:${PORT}/gallery/`);
 });
