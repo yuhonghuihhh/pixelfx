@@ -1,102 +1,94 @@
 /**
- * 方块搬家
+ * 方块开炮
  * 拖转 3D 体素目标 · 胶囊入炮位 · 自动开火打同色暴露方块
  */
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import {
   LEVELS,
+  CHAPTERS,
   PALETTE,
   NEST_SLOTS,
   buildAmmo,
   MAX_BOXES_PER_COL,
-} from "./levels.js?v=95";
-import { DIFFICULTY } from "./covers.js?v=2";
+} from "./levels.js?v=123";
 
-/** 选关封面：用关卡真实 3D 体素渲染截图 */
+/** 选关封面：复用主 WebGL，避免第二上下文把舞台画布弄挂 */
 const coverCache = new Map();
-let coverPipe = null;
-
-function getCoverPipe() {
-  if (coverPipe) return coverPipe;
-  const size = 256;
-  const canvas = document.createElement("canvas");
-  const renderer = new THREE.WebGLRenderer({
-    canvas,
-    antialias: true,
-    alpha: false,
-    preserveDrawingBuffer: true,
-  });
-  renderer.setPixelRatio(1);
-  renderer.setSize(size, size, false);
-  renderer.outputColorSpace = THREE.SRGBColorSpace;
-
-  const scene = new THREE.Scene();
-  scene.background = new THREE.Color(0xd5f0e8);
-  const camera = new THREE.PerspectiveCamera(34, 1, 0.1, 200);
-  scene.add(new THREE.AmbientLight(0xfff2e0, 1.1));
-  const dir = new THREE.DirectionalLight(0xffffff, 1.15);
-  dir.position.set(8, 14, 10);
-  scene.add(dir);
-  const fill = new THREE.DirectionalLight(0xffd0b0, 0.4);
-  fill.position.set(-10, 6, -8);
-  scene.add(fill);
-  scene.add(new THREE.HemisphereLight(0xe8fff8, 0xffe0c0, 0.45));
-  const root = new THREE.Group();
-  scene.add(root);
-  const geo = new THREE.BoxGeometry(CELL * 0.92, CELL * 0.92, CELL * 0.92);
-  coverPipe = { renderer, scene, camera, root, canvas, geo, size };
-  return coverPipe;
-}
-
-function clearCoverRoot(root) {
-  while (root.children.length) {
-    const m = root.children.pop();
-    m.material?.dispose?.();
-  }
-}
+const COVER_FALLBACK =
+  "data:image/svg+xml," +
+  encodeURIComponent(
+    `<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256"><rect fill="#355248" width="256" height="256"/><text x="128" y="140" text-anchor="middle" fill="#ffe9c0" font-size="42" font-family="sans-serif">?</text></svg>`
+  );
 
 function renderLevelCover(levelId, voxels) {
   if (coverCache.has(levelId)) return coverCache.get(levelId);
-  const pipe = getCoverPipe();
-  clearCoverRoot(pipe.root);
-
-  let minY = Infinity;
-  for (const v of voxels) minY = Math.min(minY, v.y);
-
-  for (const v of voxels) {
-    const mat = new THREE.MeshStandardMaterial({
-      color: new THREE.Color(hexOf(v.c)),
-      roughness: 0.35,
-      metalness: 0.08,
-    });
-    const mesh = new THREE.Mesh(pipe.geo, mat);
-    mesh.position.set(
-      v.x * CELL,
-      (v.y - minY) * CELL + CELL / 2,
-      v.z * CELL
-    );
-    pipe.root.add(mesh);
+  if (!renderer || !root || !scene || !camera) {
+    coverCache.set(levelId, COVER_FALLBACK);
+    return COVER_FALLBACK;
   }
 
-  const box = new THREE.Box3().setFromObject(pipe.root);
-  const size = box.getSize(new THREE.Vector3());
-  const center = box.getCenter(new THREE.Vector3());
-  const span = Math.max(size.x, size.y, size.z, 1);
-  const dist = span * 1.65 + 2.2;
-  pipe.camera.position.set(
-    center.x + dist * 0.78,
-    center.y + dist * 0.48,
-    center.z + dist * 0.88
-  );
-  pipe.camera.lookAt(center);
-  pipe.camera.updateProjectionMatrix();
-  pipe.renderer.render(pipe.scene, pipe.camera);
+  const prevPos = camera.position.clone();
+  const prevTarget = controls?.target.clone() || new THREE.Vector3(0, 1.6, 0);
+  const prevAspect = camera.aspect;
+  const prevFov = camera.fov;
+  const size2 = new THREE.Vector2();
+  renderer.getSize(size2);
 
-  const url = pipe.canvas.toDataURL("image/jpeg", 0.88);
-  clearCoverRoot(pipe.root);
-  coverCache.set(levelId, url);
-  return url;
+  try {
+    clearRoot();
+    let minY = Infinity;
+    for (const v of voxels) minY = Math.min(minY, v.y);
+    for (const v of voxels) {
+      const mesh = makeVoxelMesh(v.c);
+      mesh.position.set(
+        v.x * CELL,
+        (v.y - minY) * CELL + CELL / 2,
+        v.z * CELL
+      );
+      root.add(mesh);
+    }
+
+    const box = new THREE.Box3().setFromObject(root);
+    const size = box.getSize(new THREE.Vector3());
+    const center = box.getCenter(new THREE.Vector3());
+    const span = Math.max(size.x, size.y, size.z, 1);
+    const dist = span * 1.65 + 2.2;
+
+    camera.fov = 34;
+    camera.aspect = 1;
+    camera.position.set(
+      center.x + dist * 0.78,
+      center.y + dist * 0.48,
+      center.z + dist * 0.88
+    );
+    camera.lookAt(center);
+    camera.updateProjectionMatrix();
+    renderer.setPixelRatio(1);
+    renderer.setSize(256, 256, false);
+    renderer.render(scene, camera);
+
+    const url = renderer.domElement.toDataURL("image/jpeg", 0.88);
+    coverCache.set(levelId, url);
+    return url;
+  } catch (err) {
+    console.warn("cover render failed", levelId, err);
+    coverCache.set(levelId, COVER_FALLBACK);
+    return COVER_FALLBACK;
+  } finally {
+    clearRoot();
+    camera.fov = prevFov;
+    camera.aspect = prevAspect || 1;
+    camera.position.copy(prevPos);
+    camera.lookAt(prevTarget);
+    camera.updateProjectionMatrix();
+    if (controls) {
+      controls.target.copy(prevTarget);
+      controls.update();
+    }
+    renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+    onResize();
+  }
 }
 
 const $ = (s) => document.querySelector(s);
@@ -130,6 +122,41 @@ const sparkGeo = new THREE.SphereGeometry(0.11, 6, 6);
 const trailGeo = new THREE.SphereGeometry(0.12, 6, 6);
 const shardGeo = new THREE.BoxGeometry(CELL * 0.42, CELL * 0.42, CELL * 0.42);
 
+/* 糖果体素：细缝别太大（太大能透视内层，像两种色）+ 轻描边 */
+const voxelGeo = new THREE.BoxGeometry(CELL * 0.94, CELL * 0.94, CELL * 0.94);
+const voxelEdgeGeo = new THREE.EdgesGeometry(
+  new THREE.BoxGeometry(CELL * 0.94, CELL * 0.94, CELL * 0.94)
+);
+const voxelEdgeMat = new THREE.LineBasicMaterial({
+  color: 0x2a2030,
+  transparent: true,
+  opacity: 0.22,
+  depthWrite: false,
+});
+
+function makeCandyVoxelMat(colorKey) {
+  // 同色必须一致；材质别太炫，避免面与面看起来像不同色
+  return new THREE.MeshStandardMaterial({
+    color: new THREE.Color(hexOf(colorKey)),
+    roughness: 0.42,
+    metalness: 0.06,
+  });
+}
+
+function makeVoxelMesh(colorKey) {
+  const mesh = new THREE.Mesh(voxelGeo, makeCandyVoxelMat(colorKey));
+  mesh.add(new THREE.LineSegments(voxelEdgeGeo, voxelEdgeMat));
+  return mesh;
+}
+
+function disposeVoxelMesh(mesh) {
+  if (!mesh) return;
+  mesh.traverse((obj) => {
+    if (!obj.isMesh) return;
+    if (obj.material && obj.material !== voxelEdgeMat) obj.material.dispose?.();
+  });
+}
+
 /* ---------- SFX（WebAudio 合成，清脆打击感） ---------- */
 let audioCtx = null;
 let hitTone = 0;
@@ -142,16 +169,41 @@ function ensureAudio() {
   return audioCtx;
 }
 
+let sfxMuted = false;
+try {
+  sfxMuted = localStorage.getItem("ant-sfx-muted") === "1";
+} catch (_) {}
+
 function unlockAudio() {
+  if (sfxMuted) return;
   const ctx = ensureAudio();
   if (!ctx) return;
   if (ctx.state === "suspended") ctx.resume();
+}
+
+function syncMuteBtn() {
+  const btn = $("#btn-mute");
+  if (!btn) return;
+  btn.title = sfxMuted ? "开启音效" : "关闭音效";
+  btn.setAttribute("aria-label", sfxMuted ? "开启音效" : "关闭音效");
+  btn.setAttribute("aria-pressed", sfxMuted ? "true" : "false");
+  btn.classList.toggle("is-off", sfxMuted);
+}
+
+function toggleMute() {
+  sfxMuted = !sfxMuted;
+  try {
+    localStorage.setItem("ant-sfx-muted", sfxMuted ? "1" : "0");
+  } catch (_) {}
+  syncMuteBtn();
+  if (!sfxMuted) unlockAudio();
 }
 
 /** 总音量：连打时也不刺耳 */
 const SFX_VOL = 0.28;
 
 function tone(freq, dur, type, gain0, when = 0) {
+  if (sfxMuted) return;
   const ctx = ensureAudio();
   if (!ctx) return;
   const t0 = ctx.currentTime + when;
@@ -168,6 +220,7 @@ function tone(freq, dur, type, gain0, when = 0) {
 }
 
 function noiseBurst(dur, gain0, when = 0) {
+  if (sfxMuted) return;
   const ctx = ensureAudio();
   if (!ctx) return;
   const n = Math.floor(ctx.sampleRate * dur);
@@ -207,8 +260,9 @@ function hapticHit() {
 
 /** 命中：轻咔一下，连打不吵 */
 function sfxHit() {
-  unlockAudio();
   hapticHit();
+  if (sfxMuted) return;
+  unlockAudio();
   const ctx = ensureAudio();
   if (!ctx) return;
   hitTone = (hitTone + 1) % 6;
@@ -220,6 +274,7 @@ function sfxHit() {
 
 /** 开火：轻短嗒 */
 function sfxFire() {
+  if (sfxMuted) return;
   unlockAudio();
   const ctx = ensureAudio();
   if (!ctx) return;
@@ -277,14 +332,14 @@ function hexOf(c) {
   return PALETTE[c] || "#888";
 }
 
-/** 浅色胶囊用深字，避免看成「禁用」 */
+/** 浅底深字、深底暖米字，避免白字刺眼或糊在浅色上 */
 function inkOn(hex) {
-  const n = parseInt(hex.slice(1), 16);
+  const n = parseInt(String(hex).replace("#", ""), 16);
   const r = (n >> 16) & 255;
   const g = (n >> 8) & 255;
   const b = n & 255;
   const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
-  return lum > 0.62 ? "#1a1a28" : "#ffffff";
+  return lum > 0.52 ? "#1a100c" : "#ffe9c0";
 }
 function keyOf(x, y, z) {
   return `${x},${y},${z}`;
@@ -335,28 +390,48 @@ function isDeadlock() {
 /* ---------- three ---------- */
 function initThree() {
   scene = new THREE.Scene();
-  scene.background = new THREE.Color(0xd5f0e8);
+  scene.background = new THREE.Color(0x2a4840);
 
   const w = canvas.clientWidth || 400;
   const h = canvas.clientHeight || 400;
   camera = new THREE.PerspectiveCamera(40, w / h, 0.1, 200);
   camera.position.set(11, 9, 13);
 
-  renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false });
+  renderer = new THREE.WebGLRenderer({
+    canvas,
+    antialias: true,
+    alpha: false,
+    preserveDrawingBuffer: true,
+  });
   renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
   renderer.setSize(w, h, false);
+  renderer.setClearColor(0x2a4840, 1);
   renderer.outputColorSpace = THREE.SRGBColorSpace;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.08;
 
-  const amb = new THREE.AmbientLight(0xfff2e0, 1.05);
+  canvas.addEventListener(
+    "webglcontextlost",
+    (e) => {
+      e.preventDefault();
+      console.warn("WebGL context lost");
+    },
+    false
+  );
+
+  const amb = new THREE.AmbientLight(0xfff0e4, 0.85);
   scene.add(amb);
-  const dir = new THREE.DirectionalLight(0xffffff, 1.2);
+  const dir = new THREE.DirectionalLight(0xfff8f0, 1.35);
   dir.position.set(8, 14, 10);
   scene.add(dir);
-  const fill = new THREE.DirectionalLight(0xffd0b0, 0.4);
+  const fill = new THREE.DirectionalLight(0xffc8a8, 0.5);
   fill.position.set(-10, 6, -8);
   scene.add(fill);
-  const hemi = new THREE.HemisphereLight(0xe8fff8, 0xffe0c0, 0.45);
+  const hemi = new THREE.HemisphereLight(0xe0fff6, 0xffd8b8, 0.55);
   scene.add(hemi);
+  const rim = new THREE.DirectionalLight(0xb8e8ff, 0.35);
+  rim.position.set(-4, 2, -10);
+  scene.add(rim);
 
   root = new THREE.Group();
   scene.add(root);
@@ -370,7 +445,7 @@ function initThree() {
   controls.dampingFactor = 0.08;
   controls.enablePan = false;
   controls.minDistance = 8;
-  controls.maxDistance = 28;
+  controls.maxDistance = 32;
   controls.target.set(0, 1.6, 0);
   controls.update();
 
@@ -390,9 +465,7 @@ function onResize() {
 
 function clearRoot() {
   while (root.children.length) {
-    const m = root.children.pop();
-    m.geometry?.dispose?.();
-    m.material?.dispose?.();
+    disposeVoxelMesh(root.children.pop());
   }
   while (bulletGroup.children.length) {
     const m = bulletGroup.children.pop();
@@ -530,18 +603,11 @@ function buildSculpture(list) {
   }));
   voxelMap = new Map(voxels.map((v) => [v.key, v]));
 
-  const geo = new THREE.BoxGeometry(CELL * 0.92, CELL * 0.92, CELL * 0.92);
-  // center already done in levels
   let minY = Infinity;
   for (const v of voxels) minY = Math.min(minY, v.y);
 
   for (const v of voxels) {
-    const mat = new THREE.MeshStandardMaterial({
-      color: new THREE.Color(hexOf(v.c)),
-      roughness: 0.35,
-      metalness: 0.08,
-    });
-    const mesh = new THREE.Mesh(geo, mat);
+    const mesh = makeVoxelMesh(v.c);
     mesh.position.set(v.x * CELL, (v.y - minY) * CELL + CELL / 2, v.z * CELL);
     mesh.userData.key = v.key;
     root.add(mesh);
@@ -569,8 +635,7 @@ function removeVoxel(v) {
   voxels = voxels.filter((x) => x.key !== v.key);
   if (v.mesh) {
     root.remove(v.mesh);
-    v.mesh.material.dispose();
-    // shared geo — don't dispose
+    disposeVoxelMesh(v.mesh);
     v.mesh = null;
   }
 }
@@ -597,11 +662,12 @@ function renderDock(flashIndex = -1) {
     const queue = cols[c] || [];
     if (s) {
       slot.classList.add("is-filled");
-      if (findTargets(s.color).length > 0) slot.classList.add("is-firing");
       if (c === flashIndex) slot.classList.add("is-just-in");
-      slot.style.background = hexOf(s.color);
+      const bg = hexOf(s.color);
+      slot.style.background = bg;
       const n = document.createElement("span");
       n.className = "chip-n";
+      n.style.color = inkOn(bg);
       n.textContent = String(s.left);
       slot.appendChild(n);
     } else {
@@ -613,7 +679,6 @@ function renderDock(flashIndex = -1) {
     cell.className = "col" + (queue.length ? "" : " is-empty");
     const frontColor = queue[0]?.color;
     const colorAlive = frontColor ? voxels.some((v) => v.c === frontColor) : false;
-    const canShoot = frontColor ? findTargets(frontColor).length > 0 : false;
     const canTake = mode === "play" && anyFree && queue.length > 0 && colorAlive;
     const VISIBLE = 3; // 露出最多 3 个；每列总共约 3–5，多的用 +N
     for (let depth = 0; depth < VISIBLE; depth++) {
@@ -623,12 +688,7 @@ function renderDock(flashIndex = -1) {
         if (depth === 0) btn.type = "button";
         btn.className =
           depth === 0
-            ? "box" +
-              (canTake
-                ? canShoot
-                  ? " is-ready"
-                  : " is-risky"
-                : " is-waiting")
+            ? "box" + (canTake ? "" : " is-waiting")
             : "box is-queued";
         const bg = hexOf(box.color);
         btn.style.background = bg;
@@ -638,11 +698,7 @@ function renderDock(flashIndex = -1) {
           btn.dataset.col = String(c);
           btn.setAttribute(
             "aria-label",
-            !canTake
-              ? "没有空凹槽或暂不可用"
-              : canShoot
-                ? `装入空凹槽 ${box.ants}`
-                : `装入会占槽：该色还未露出 ${box.ants}`
+            canTake ? `装入空凹槽 ${box.ants}` : "没有空凹槽或暂不可用"
           );
         }
         cell.appendChild(btn);
@@ -946,33 +1002,94 @@ function startLevel(i) {
   $("#menu").hidden = true;
   $("#result").hidden = true;
   $("#drag-hint").hidden = false;
+  document.body.classList.remove("mode-menu");
+  document.body.classList.add("mode-play");
   onResize();
+}
+
+/** 各章独立展开，互不影响 */
+const openChapters = new Set(CHAPTERS[0]?.id ? [CHAPTERS[0].id] : []);
+
+function levelIndexById(id) {
+  return LEVELS.findIndex((lv) => lv.id === id);
+}
+
+function buildLevelCard(lv, animIndex) {
+  const i = levelIndexById(lv.id);
+  const coverUrl = renderLevelCover(lv.id, lv.voxels);
+  const no = String(lv.id).padStart(2, "0");
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = "level-card";
+  btn.style.setProperty("--i", String(animIndex));
+  btn.innerHTML = `
+    <div class="level-cover">
+      <img class="level-cover-img" src="${coverUrl}" alt="${lv.name}" draggable="false">
+    </div>
+    <div class="level-meta">
+      <span class="level-no">NO.${no}</span>
+      <strong class="level-name">${lv.name}</strong>
+    </div>`;
+  btn.onclick = () => startLevel(i);
+  return btn;
+}
+
+function setChapterOpen(section, head, chapterId, open) {
+  section.classList.toggle("is-open", open);
+  head.setAttribute("aria-expanded", open ? "true" : "false");
+  if (open) {
+    openChapters.add(chapterId);
+    section.querySelectorAll(".level-card").forEach((el) => {
+      el.style.animation = "none";
+      void el.offsetWidth;
+      el.style.animation = "";
+    });
+  } else {
+    openChapters.delete(chapterId);
+  }
 }
 
 function buildMenu() {
   const list = $("#level-list");
   list.innerHTML = "";
-  list.className = "level-grid";
-  LEVELS.forEach((lv, i) => {
-    const diff = DIFFICULTY[lv.id] || { label: "普通", tone: "normal" };
-    const coverUrl = renderLevelCover(lv.id, lv.voxels);
-    const no = String(lv.id).padStart(2, "0");
-    const btn = document.createElement("button");
-    btn.type = "button";
-    btn.className = "level-card";
-    btn.innerHTML = `
-      <div class="level-cover">
-        <img class="level-cover-img" src="${coverUrl}" alt="${lv.name}" draggable="false">
-      </div>
-      <div class="level-meta">
-        <span class="level-no">NO.${no}</span>
-        <div class="level-name-row">
-          <strong class="level-name">${lv.name}</strong>
-          <span class="level-diff tone-${diff.tone}">${diff.label}</span>
-        </div>
-      </div>`;
-    btn.onclick = () => startLevel(i);
-    list.appendChild(btn);
+  list.className = "chapter-list";
+  CHAPTERS.forEach((ch, ci) => {
+    const levels = ch.levelIds
+      .map((id) => LEVELS.find((lv) => lv.id === id))
+      .filter(Boolean);
+    if (!levels.length) return;
+    const first = levels[0].id;
+    const last = levels[levels.length - 1].id;
+    const open = openChapters.has(ch.id);
+    const section = document.createElement("section");
+    section.className = "chapter-block" + (open ? " is-open" : "");
+    section.dataset.chapter = ch.id;
+
+    const head = document.createElement("button");
+    head.type = "button";
+    head.className = "chapter-head";
+    head.setAttribute("aria-expanded", open ? "true" : "false");
+    head.innerHTML = `
+      <span class="chapter-caret" aria-hidden="true"></span>
+      <span class="chapter-label">第${ci + 1}章 · ${ch.title}</span>
+      <span class="chapter-range">${first}-${last}</span>`;
+
+    const panel = document.createElement("div");
+    panel.className = "chapter-panel";
+    const grid = document.createElement("div");
+    grid.className = "level-grid";
+    levels.forEach((lv, i) => grid.appendChild(buildLevelCard(lv, i)));
+    panel.appendChild(grid);
+
+    head.onclick = (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      setChapterOpen(section, head, ch.id, !openChapters.has(ch.id));
+    };
+
+    section.appendChild(head);
+    section.appendChild(panel);
+    list.appendChild(section);
   });
 }
 
@@ -1011,20 +1128,31 @@ function tick(now) {
     }
   }
 
-  renderer.render(scene, camera);
+  if (renderer) renderer.render(scene, camera);
   requestAnimationFrame(tick);
 }
 
-$("#btn-menu").onclick = () => {
+function openMenu() {
   mode = "menu";
   $("#menu").hidden = false;
   $("#result").hidden = true;
-};
+  document.body.classList.add("mode-menu");
+  document.body.classList.remove("mode-play");
+  const menu = $("#menu");
+  menu.classList.remove("is-enter");
+  void menu.offsetWidth;
+  menu.classList.add("is-enter");
+}
+
+$("#btn-menu").onclick = () => openMenu();
+$("#btn-mute").onclick = () => toggleMute();
 $("#btn-again").onclick = () => startLevel(levelIndex);
 $("#btn-next").onclick = () => startLevel(levelIndex + 1);
 
 initThree();
 buildMenu();
 bindTrayClicks();
+syncMuteBtn();
+openMenu();
 window.addEventListener("pointerdown", unlockAudio, { once: true });
 requestAnimationFrame(tick);

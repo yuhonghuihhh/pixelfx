@@ -3,12 +3,19 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
-  <title>方块搬家</title>
-  <meta name="description" content="拖转 3D 体素目标 · 选色入槽 · 开火打掉同色方块">
+  <title>方块开炮</title>
+  <meta name="description" content="拖转 3D 积木目标 · 选色入槽 · 开炮打掉同色方块">
+  <meta name="application-name" content="方块开炮">
+  <meta name="theme-color" content="#2a1810">
+  <link rel="icon" href="./favicon.ico?v=4" sizes="any">
+  <link rel="icon" type="image/png" sizes="32x32" href="./favicon.png?v=4">
+  <link rel="icon" type="image/png" sizes="16x16" href="./favicon-16.png?v=4">
+  <link rel="apple-touch-icon" href="./favicon.png?v=4">
+  <link rel="shortcut icon" href="./favicon.ico?v=4">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="style.css?v=94">
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@500;700;900&family=Press+Start+2P&family=ZCOOL+QingKe+HuangYou&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css?v=122">
   <script type="importmap">
   {
     "imports": {
@@ -18,17 +25,20 @@
   }
   </script>
 </head>
-<body>
+<body class="mode-menu">
   <div id="app">
     <header class="top">
-      <button type="button" class="icon-btn" id="btn-menu" title="关卡">☰</button>
+      <div class="left-tools">
+        <button type="button" class="icon-btn" id="btn-menu" title="关卡">☰</button>
+        <button type="button" class="icon-btn mute-btn" id="btn-mute" title="关闭音效" aria-label="音效开关" aria-pressed="false">
+          <span class="mute-ico" aria-hidden="true"></span>
+        </button>
+      </div>
       <div class="titles">
-        <div class="brand">方块搬家</div>
+        <div class="brand">方块开炮</div>
         <div class="level" id="level-label">选关</div>
       </div>
-      <div class="right-tools">
-        <div class="stat" id="remain">剩余 0</div>
-      </div>
+      <div class="stat" id="remain">剩余 0</div>
     </header>
 
     <div class="stage-wrap">
@@ -38,10 +48,12 @@
 
     <div class="dock" id="dock" aria-label="凹槽与弹药"></div>
 
-    <div class="panel panel-menu" id="menu">
-      <h1>方块搬家</h1>
-      <p class="lead">选一只动物开打 · 外层往里剥，乱装会堵死</p>
-      <div class="level-grid" id="level-list"></div>
+    <div class="panel panel-menu is-enter" id="menu">
+      <header class="menu-hero">
+        <h1>方块开炮</h1>
+        <p class="lead">选一关开打 · 同色开炮往里剥，乱装会堵死</p>
+      </header>
+      <div class="chapter-list" id="level-list"></div>
     </div>
 
     <div class="panel" id="result" hidden>
@@ -53,6 +65,6 @@
       </div>
     </div>
   </div>
-  <script type="module" src="app.js?v=95"></script>
+  <script type="module" src="app.js?v=124"></script>
 </body>
 </html>
